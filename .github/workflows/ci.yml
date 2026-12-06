@@ -1,0 +1,39 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        perl: ['5.36', '5.40', '5.44']
+    name: Perl ${{ matrix.perl }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: shogo82148/actions-setup-perl@c3e9892cade8a01db1a8498b756f48d6ca98b678 # v1
+        with:
+          perl-version: ${{ matrix.perl }}
+      - name: Build and test
+        run: |
+          perl Makefile.PL
+          make test
+      - name: Check POD
+        run: podchecker lib/PXDE.pm
+      - name: Test release archive
+        run: |
+          make disttest
+          make dist
+          tar -tzf PXDE-0.001.tar.gz
+      - name: Test staged install
+        run: |
+          make pure_install DESTDIR="$RUNNER_TEMP/pxde-stage"
+          module=$(find "$RUNNER_TEMP/pxde-stage" -name PXDE.pm -type f)
+          test -n "$module"
+          perl -I"$(dirname "$module")" -MPXDE -e 'die unless $PXDE::VERSION eq "0.001"'
