@@ -2,7 +2,22 @@ package PXDE;
 
 use v5.36;
 
-our $VERSION = '0.001';
+our $VERSION = '0.002';
+
+sub requirements ($class) {
+    return {
+        'PXDE::XCB'          => '0.002',
+        'PXDE::X11'          => '0.004',
+        'PXDE::DesktopEntry' => '0.001',
+        'PXDE::IconTheme'    => '0.002',
+        'PXDE::Service'      => '0.001',
+        'PXDE::Panel'        => '0.01',
+        'PXDE::Launcher'     => '0.001',
+        'PXDE::Session'      => '0.001',
+        'Linux::Event'       => '0.121',
+        'RmlUi'              => '0.06',
+    };
+}
 
 1;
 
@@ -23,14 +38,23 @@ PXDE is a desktop environment for Linux and X11. Most of its code is
 written in Perl. Its goal is to provide a simple, fast desktop with
 small parts that can be developed and tested on their own.
 
-This module marks the PXDE project and provides its version. It does
-not start a desktop session or install the other parts of PXDE.
-The desktop is still under development.
+Installing PXDE through CPAN installs the Perl libraries for the desktop.
+Loading this module does not start programs or change settings.
 
 =head1 REQUIREMENTS
 
-Linux and Perl 5.36 or newer. This distribution has no non-core Perl
-dependencies.
+Linux and Perl 5.36 or newer. A full desktop needs X11, XFWM4,
+OpenGL and a user D-Bus session. CPAN installs Perl modules, not system
+packages.
+
+=head1 METHODS
+
+=head2 requirements
+
+    my $versions = PXDE->requirements;
+
+Return a new hash reference of minimum module versions. This does not
+load the modules.
 
 =head1 DESIGN
 
@@ -40,8 +64,7 @@ Not every component needs all of these libraries.
 
 =head1 PROJECT COMPONENTS
 
-These repositories contain separate projects. Some are still under
-development and may not yet be available on CPAN.
+These projects are released separately. PXDE brings them together.
 
 =over 4
 
@@ -65,9 +88,32 @@ Find icons using Freedesktop icon themes.
 
 The desktop panel and taskbar.
 
+=item * L<PXDE::Service repository|https://github.com/haxmeister/perl-PXDE-Service>
+
+Share app lists, icons and X11 state.
+
+=item * L<PXDE::Launcher repository|https://github.com/haxmeister/perl-PXDE-Launcher>
+
+Find and launch apps.
+
+=item * L<PXDE::Session repository|https://github.com/haxmeister/perl-PXDE-Session>
+
+Start, watch and stop the desktop session.
+
 =back
 
-An application launcher is also planned.
+=head1 COMMAND LINE
+
+    pxde --version
+    pxde --components
+    pxde --doctor
+    pxde --setup
+    pxde --session --check
+    pxde --session
+    pxde --logout
+
+Setup creates user settings and a sample login entry without replacing
+files. See L<PXDE::Setup> and the README before using the login entry.
 
 =head1 NAMESPACE POLICY
 
