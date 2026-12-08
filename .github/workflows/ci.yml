@@ -22,6 +22,7 @@ jobs:
           perl-version: ${{ matrix.perl }}
       - name: Build and test
         run: |
+          sh -n tools/nested-session.sh
           perl Makefile.PL
           make test
           make distcheck
@@ -31,7 +32,12 @@ jobs:
         run: |
           make disttest
           make dist
-          tar -tzf PXDE-0.002.tar.gz
+          tar -tzf PXDE-0.002.tar.gz > "$RUNNER_TEMP/pxde-archive.txt"
+          cat "$RUNNER_TEMP/pxde-archive.txt"
+          if grep -F 'tools/nested-session.sh' "$RUNNER_TEMP/pxde-archive.txt"; then
+            echo 'Repository-only Xephyr helper leaked into the release archive' >&2
+            exit 1
+          fi
       - name: Test staged install
         run: |
           make pure_install DESTDIR="$RUNNER_TEMP/pxde-stage"

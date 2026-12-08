@@ -45,9 +45,32 @@ manager, install system packages, or start the desktop.
 
 The session preview prints settings without starting anything.
 Do not start PXDE on a display already managed by XFCE or another
-window manager. Test first in a private X display. See the
-[PXDE::Session README](https://github.com/haxmeister/perl-PXDE-Session)
-for a nested Xephyr test.
+window manager. Test first in a private X display.
+
+## Try PXDE inside your current desktop
+
+From a GitHub checkout of PXDE, with the required Perl modules installed,
+run:
+
+    ./tools/nested-session.sh
+
+For a different display number and window size:
+
+    ./tools/nested-session.sh 101 1600x900
+
+Install Xephyr, xauth, xdpyinfo, mcookie, dbus-run-session and xterm first
+if they are missing. The helper starts XFWM4, PXDE::Service, PXDE::Panel
+and a test terminal on a private X11 display with its own D-Bus session.
+It uses a temporary home and settings folder instead of your normal login
+files. It uses Tango icons and software OpenGL rendering for testing.
+Run `pxde-session --logout` in the nested terminal to stop the desktop.
+The helper also prints a logout command for your host terminal.
+The launcher is not yet part of the panel, so use the launcher source
+example if you want to test it separately.
+
+This is a development tool, not a security sandbox. It is available
+in the GitHub repository only, not in the CPAN archive or installed
+commands. Your existing desktop and system login settings are unchanged.
 
 ## Log in and out
 
