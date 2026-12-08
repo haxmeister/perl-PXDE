@@ -150,9 +150,16 @@ start a session or change system settings.
 
 =head2 components
 
-Return an array reference of records with module, minimum, installed,
-ok and error fields. Missing or broken modules are reported instead
-of stopping the check.
+    my $rows = PXDE::Setup->components;
+    for my $row (@$rows) {
+        say $row->{module}, ': ', $row->{installed} // 'not loaded';
+    }
+
+Return an array reference of hash references. Each has C<module>,
+C<minimum>, C<installed>, C<ok> and C<error> fields. C<installed> is
+the loaded version, or undef if it could not be loaded. C<ok> is 1
+when the module meets the version requirement, or 0 if it fails.
+C<error> explains a failed check.
 
 =head2 find_program($name, @extra)
 
@@ -161,14 +168,18 @@ PATH entries are ignored. Return an absolute path or undef.
 
 =head2 doctor(bin_dirs => \@folders)
 
-Return module, program and environment checks. Each record has name,
-ok, required and detail fields. Optional checks may fail outside a
-graphical session. This does not test whether OpenGL or X11 works.
+Return an array reference of checks for modules, programs and login
+settings. Each check has C<name>, C<ok>, C<required> and C<detail>
+fields. C<ok> is 1 on success or 0 on failure. C<required> is 1 for
+a required check and 0 for an optional check. C<detail> explains the
+result. The optional C<bin_dirs> list adds folders to the program search.
+Optional checks may fail outside a graphical session. This does not
+test whether OpenGL or X11 works.
 
 =head2 setup(executable => $path, bin_dirs => \@folders)
 
-Create session.json and a sample pxde.desktop under the user's PXDE
-settings folder. The executable must be the absolute path to pxde,
+Create session.json and a sample pxde.desktop under
+C<$XDG_CONFIG_HOME/pxde> (or C<~/.config/pxde>). The executable must be the absolute path to pxde,
 without spaces or special characters. Existing files are kept,
 including symlinks. Return records with path and status (created or
 kept). Run as a normal user. This does not install a system login entry.

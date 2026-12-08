@@ -41,6 +41,13 @@ small parts that can be developed and tested on their own.
 Installing PXDE through CPAN installs the Perl libraries for the desktop.
 Loading this module does not start programs or change settings.
 
+=head1 INSTALL
+
+    cpanm PXDE
+
+This installs the Perl parts of the desktop. Use your Linux package
+manager to install any missing system programs or libraries.
+
 =head1 REQUIREMENTS
 
 Linux and Perl 5.36 or newer. A full desktop needs X11, XFWM4,
@@ -53,8 +60,9 @@ packages.
 
     my $versions = PXDE->requirements;
 
-Return a new hash reference of minimum module versions. This does not
-load the modules.
+Return a new hash reference of the lowest supported version of each
+required module. The keys are module names and the values are version
+strings. This does not load the modules.
 
 =head1 DESIGN
 
@@ -112,8 +120,24 @@ Start, watch and stop the desktop session.
     pxde --session
     pxde --logout
 
-Setup creates user settings and a sample login entry without replacing
-files. See L<PXDE::Setup> and the README before using the login entry.
+Use C<--components> to list the Perl modules and their versions.
+Use C<--doctor> to check modules, programs, and login settings. It
+returns exit status 1 if a required check fails. It does not test X11
+or OpenGL rendering.
+
+Use C<--setup> to create a session.json file and a sample pxde.desktop
+file in your PXDE settings folder. Setup keeps existing files. It does
+not change your login manager. Use C<--session --check> to see the
+settings without starting the desktop.
+
+Start PXDE only on a fresh X11 display. Use C<--logout> from inside
+that session to stop it. The login screen entry must be installed by
+hand. Real login through a display manager still needs testing.
+
+To try PXDE in a window on your current desktop, see the Xephyr helper
+in the GitHub repository. It is not included in the CPAN archive.
+
+See L<PXDE::Setup> and the README for more help.
 
 =head1 NAMESPACE POLICY
 

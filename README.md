@@ -9,9 +9,13 @@ Its goal is to provide a simple, fast desktop with small, reusable parts.
 
 You need Linux and Perl 5.36 or newer. A full desktop needs X11, XFWM4,
 OpenGL, a user D-Bus session, and the native libraries used by the Perl
-modules. A compiler and native build tools may be needed during install.
+modules. You may need a compiler and other build tools to install the native
+libraries.
 
     cpanm PXDE
+
+If you already have PXDE installed, run `cpanm 'PXDE@0.002'` to get
+this release.
 
 This installs the Perl parts of the desktop. CPAN does not install your
 system packages. Use your Linux distribution's package manager for
@@ -23,9 +27,9 @@ missing system tools and libraries. Do not run the desktop itself as root.
     pxde --components
     pxde --doctor
 
-The component list shows installed and minimum versions. Doctor checks
-that modules load and that the main programs can be found. It also checks
-login environment settings. WARN means an optional tool or login setting
+The component list shows the version you have and the version you need.
+Doctor checks that Perl can load each module and find the main programs.
+It also checks settings passed to programs when you log in. WARN means an optional tool or login setting
 is missing; ERROR means a required module or program is missing or broken.
 Doctor returns a nonzero exit status if a required check fails. It does
 not open a window or prove that your graphics driver works.
@@ -37,9 +41,9 @@ not open a window or prove that your graphics driver works.
 
 Setup writes session.json and pxde.desktop under
 $XDG_CONFIG_HOME/pxde (or ~/.config/pxde). Existing files are kept.
-The settings use the default PXDE desktop, with XFWM4, the shared
-service, the panel and autostart. Setup records absolute program paths
-where it can find them, which helps when using Perlbrew.
+The settings use XFWM4, the shared service, and the panel. They also let
+apps start at login (autostart). Setup saves full program paths when it
+can find them. This helps if you use Perlbrew.
 Review the files before using them. Setup does not change your login
 manager, install system packages, or start the desktop.
 
@@ -64,11 +68,15 @@ and a test terminal on a private X11 display with its own D-Bus session.
 It uses a temporary home and settings folder instead of your normal login
 files. It uses Tango icons and software OpenGL rendering for testing.
 Run `pxde-session --logout` in the nested terminal to stop the desktop.
-The helper also prints a logout command for your host terminal.
-The launcher is not yet part of the panel, so use the launcher source
-example if you want to test it separately.
+The helper also prints a logout command for your normal desktop terminal.
+The temporary folders are removed when the helper exits.
+The launcher is not yet part of the panel. To test it separately, run
+`perl -Mblib examples/launcher.pl --service` from a built PXDE::Launcher
+source folder, using the terminal inside Xephyr. Use the full path to
+that source folder because Xephyr uses a temporary home folder.
 
-This is a development tool, not a security sandbox. It is available
+This tool keeps test settings separate. Apps still run as your user and
+can access your files. It is not a security sandbox. It is available
 in the GitHub repository only, not in the CPAN archive or installed
 commands. Your existing desktop and system login settings are unchanged.
 
@@ -79,8 +87,8 @@ pxde.desktop file into the X11 session directory used by your login
 manager (often /usr/share/xsessions). This step is manual and may
 need administrator permission. Keep your existing desktop entry.
 
-The login manager must be able to run the installed Perl interpreter
-and find the PXDE modules. Setup uses the absolute path to pxde and
+The login manager must be able to run your installed Perl and find the
+PXDE modules. Setup uses the absolute path to pxde and
 the command adds its own program folder and Perl folder to PATH.
 If you use extra Perl library paths, make them available to the login
 environment too. Paths with spaces or special characters need a
@@ -118,7 +126,17 @@ also available separately.
     make test
 
 The tests use private folders and do not start your desktop.
-Use perldoc PXDE and perldoc PXDE::Setup for the API.
+Run `perldoc PXDE` for help with PXDE and `perldoc PXDE::Setup` for
+the Perl setup methods.
+
+To build the release archive from a clean source checkout:
+
+    make distcheck
+    make disttest
+    make dist
+
+Use PXDE-0.002.tar.gz for both GitHub and CPAN. The Xephyr helper is
+left out of this archive on purpose.
 
 ## Namespace policy
 
