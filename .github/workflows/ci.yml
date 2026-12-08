@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, 'feature/**']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -9,7 +9,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -24,16 +24,52 @@ jobs:
         run: |
           perl Makefile.PL
           make test
+          make distcheck
       - name: Check POD
-        run: podchecker lib/PXDE.pm
+        run: podchecker lib/PXDE.pm lib/PXDE/Setup.pm
       - name: Test release archive
         run: |
           make disttest
           make dist
-          tar -tzf PXDE-0.001.tar.gz
+          tar -tzf PXDE-0.002.tar.gz
       - name: Test staged install
         run: |
           make pure_install DESTDIR="$RUNNER_TEMP/pxde-stage"
           module=$(find "$RUNNER_TEMP/pxde-stage" -name PXDE.pm -type f)
           test -n "$module"
-          perl -I"$(dirname "$module")" -MPXDE -e 'die unless $PXDE::VERSION eq "0.001"'
+          perl -I"$(dirname "$module")" -MPXDE -e 'die unless $PXDE::VERSION eq "0.002"'
+          script=$(find "$RUNNER_TEMP/pxde-stage" -name pxde -type f)
+          test -n "$script"
+          perl -I"$(dirname "$module")" "$script" --version
+  stack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: shogo82148/actions-setup-perl@c3e9892cade8a01db1a8498b756f48d6ca98b678
+        with:
+          perl-version: '5.44'
+          multi-thread: true
+      - name: Install native requirements
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libssl-dev libxcb1 libfreetype6-dev libgl1-mesa-dev libgl1-mesa-dri xvfb xauth xfwm4 xfconf dbus-x11 xterm libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev libxrender-dev libasound2-dev libudev-dev
+      - name: Install published PXDE dependencies
+        env:
+          MAKEFLAGS: -j2
+        run: cpanm --notest --installdeps .
+      - name: Verify full installation
+        run: |
+          perl Makefile.PL
+          make
+          make test
+          make install
+          pxde --components
+          pxde --doctor
+          sandbox=$(mktemp -d)
+          export XDG_CONFIG_HOME="$sandbox/config" XDG_RUNTIME_DIR="$sandbox/runtime"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          pxde --setup
+          pxde --setup
+          pxde --session --check
+          rm -rf "$sandbox"
