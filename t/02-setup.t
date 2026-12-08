@@ -54,4 +54,17 @@ SKIP: {
     $out = PXDE::Setup->setup(executable => $exe);
     is($out->[1]{status}, 'kept', 'existing symlink is not followed');
 }
+is(PXDE::Setup::_load_error('PXDE::Missing', 'PXDE/Missing.pm', '0.001', undef,
+    "Can't locate PXDE/Missing.pm in \@INC (\@INC entries checked: /private/path) at Setup.pm line 21.\n"),
+    'Not installed (need 0.001)', 'missing module gets short message');
+is(PXDE::Setup::_load_error('PXDE::XCB', 'PXDE/XCB.pm', '0.002', '0.001',
+    "PXDE::XCB version 0.002 required--this is only version 0.001 at Setup.pm line 23.\n"),
+    'Installed 0.001; need 0.002 or newer', 'old module gets short message');
+like(PXDE::Setup::_load_error('PXDE::XCB', 'PXDE/XCB.pm', '0.002', undef,
+    "Can't load XCB.so: libxcb.so.1: cannot open shared object file at XSLoader.pm line 10.\n"),
+    qr/libxcb\.so\.1/, 'native loader failure remains visible');
+my $error = PXDE::Setup::_load_error('PXDE::XCB', 'PXDE/XCB.pm', '0.002', undef,
+    "Can't locate Other.pm in \@INC (\@INC entries checked: /private/path) at XCB.pm line 10.\n");
+like($error, qr/Other\.pm/, 'missing transitive module remains visible');
+unlike($error, qr{/private/path}, 'search paths are omitted');
 done_testing;

@@ -23,12 +23,23 @@ sub components ($class) {
             $module->VERSION($req->{$module});
             1;
         };
-        $error = "$@" unless $ok;
-        $error =~ s/\s+\z// if defined $error;
+        $error = _load_error($module, $file, $req->{$module}, $installed, "$@") unless $ok;
         { module => $module, minimum => $req->{$module},
           installed => defined($installed) ? "$installed" : undef,
           ok => $ok ? 1 : 0, error => $error };
     } sort keys %$req];
+}
+
+# Keep useful loader errors, but do not print the whole Perl search path.
+sub _load_error ($module, $file, $minimum, $installed, $error) {
+    return "Not installed (need $minimum)" if !defined($installed)
+        && $error =~ /\ACan't locate \Q$file\E in \@INC\b/;
+    return "Installed $installed; need $minimum or newer" if defined($installed)
+        && $error =~ /\A\Q$module\E version .* required--this is only version /;
+    $error =~ s/\s+\(\@INC (?:entries checked|contains):[^\n]*\)//g;
+    $error =~ s/\s+at [^\n]+? line \d+\.?(?=\n|\z)//g;
+    $error =~ s/\s+\z//;
+    return length($error) ? $error : 'Cannot load module';
 }
 
 sub find_program ($class, $name, @extra) {
