@@ -24,6 +24,14 @@ sub add ($self, %opt) {
     my $mode = $opt{mode} // 'scheduled';
     die "Invalid provider mode\n" unless !ref($mode)
         && $mode =~ /\A(?:scheduled|persistent)\z/;
+    my $actions = $opt{actions} // [];
+    die "Actions must be an array of names\n" unless ref($actions) eq 'ARRAY' && @$actions <= 32;
+    die "Actions require persistent mode\n" if @$actions && $mode ne 'persistent';
+    my %actions;
+    for my $action (@$actions) {
+        die "Invalid or duplicate action name\n" unless defined $action && !ref($action)
+            && $action =~ /\A[a-z][a-z0-9_]{0,63}\z/ && !$actions{$action}++;
+    }
     my $restart_delay = $opt{restart_delay};
     if ($mode eq 'persistent') {
         die "Persistent providers use restart_delay, not interval\n"
@@ -47,7 +55,7 @@ sub add ($self, %opt) {
     die "Restart delay must be at least one second\n"
         if defined $restart_delay && $restart_delay < 1;
     $self->{entries}{$name} = {
-        command => [@$command], mode => $mode,
+        command => [@$command], mode => $mode, actions => \%actions,
         interval => $interval, timeout => $timeout, restart_delay => $restart_delay,
         due => now(), state => 'waiting', revision => 0,
     };
@@ -64,7 +72,7 @@ sub _kill ($self, $entry, $reason) {
 }
 
 sub _finish ($self, $entry, $error) {
-    delete @$entry{qw(child output deadline failure rate_start rate_count)};
+    delete @$entry{qw(child output deadline failure rate_start rate_count action_start action_count input_failed)};
     $entry->{state} = defined $error ? 'error' : 'ready';
     $entry->{error} = $error;
     $entry->{due} = now() + ($entry->{restart_delay} // $entry->{interval});
@@ -131,7 +139,13 @@ sub _start ($self, $entry) {
     my $ok = eval {
         $entry->{child} = Linux::Event::Kernel::Process->spawn(
             loop => $self->{loop}, command => $entry->{command},
-            stdin => 'null', stdout => 'pipe', stderr => 'null',
+            stdin => keys(%{$entry->{actions}}) ? 'pipe' : 'null',
+            stdout => 'pipe', stderr => 'null',
+            on_error => sub ($child, $error) {
+                # A closed input pipe must not abort the UI loop.
+                $entry->{input_failed} = 1;
+                warn "Provider I/O error: $error\n";
+            },
             unblock_signals => [SIGINT, SIGTERM],
             on_stdout => sub ($child, $bytes) {
                 return unless $weak && !defined $entry->{failure};
@@ -179,6 +193,35 @@ sub tick ($self) {
             $self->_start($entry);
         }
     }
+}
+
+# Only the trusted configuration defines action names. Never queue
+# actions across child restarts. A true return means accepted, not completed.
+sub action_targets ($self) {
+    return [map {
+        my $name = $_;
+        map { [$name, $_] } sort keys %{$self->{entries}{$name}{actions}}
+    } sort keys %{$self->{entries}}];
+}
+
+sub send_action ($self, $name, $action) {
+    return 0 if $self->{stopped};
+    my $entry = $self->{entries}{$name} or return 0;
+    return 0 unless $entry->{actions}{$action}
+        && $entry->{state} eq 'running' && $entry->{child}
+        && !$entry->{input_failed};
+    my $time = now();
+    if (!defined($entry->{action_start}) || $time - $entry->{action_start} >= 1) {
+        $entry->{action_start} = $time;
+        $entry->{action_count} = 0;
+    }
+    return 0 if $entry->{action_count} >= 20;
+    my $line = $self->{json}->encode({ action => $action }) . "\n";
+    my $child = $entry->{child};
+    return 0 if $child->pending_stdin_bytes + length($line) > 4096;
+    ++$entry->{action_count};
+    my $accepted = eval { $child->write_stdin($line) };
+    return defined($accepted) ? 1 : 0;
 }
 
 sub revision ($self, $name) {
