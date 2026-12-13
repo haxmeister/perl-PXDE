@@ -1,0 +1,8 @@
+<rml>
+<head><title>Panel</title><link type="text/rcss" href="common.rcss"/></head>
+<body class="panel">
+  <button id="toggle-launcher">Applications</button>
+  <span id="clock">--:--:--</span>
+  <button id="quit-shell">Quit</button>
+</body>
+</rml>
