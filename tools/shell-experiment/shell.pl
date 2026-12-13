@@ -7,16 +7,17 @@ use JSON::PP qw(decode_json);
 use POSIX qw(SIGINT SIGTERM);
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 
-my ($theme, $check, $desktop, $seconds, $help, $poll_ms) =
-    ($ENV{PXDE_THEME_DIR} // "$Bin/themes/default", 0, 0, 0, 0, 20);
+my ($theme, $check, $desktop, $seconds, $help, $poll_ms, $clock_only) =
+    ($ENV{PXDE_THEME_DIR} // "$Bin/themes/default", 0, 0, 0, 0, 20, 0);
 GetOptions('theme=s' => \$theme, 'check' => \$check, 'desktop' => \$desktop,
-    'seconds=i' => \$seconds, 'poll-ms=i' => \$poll_ms, 'help' => \$help) or die "Invalid options\n";
+    'seconds=i' => \$seconds, 'poll-ms=i' => \$poll_ms, 'clock-only' => \$clock_only, 'help' => \$help) or die "Invalid options\n";
 die "Unexpected arguments\n" if @ARGV;
 if ($help) {
-    say 'Usage: perl tools/shell-experiment/shell.pl [--theme DIR] [--check] [--desktop] [--seconds N] [--poll-ms N]';
+    say 'Usage: perl tools/shell-experiment/shell.pl [--theme DIR] [--check] [--desktop] [--seconds N] [--poll-ms N] [--clock-only]';
     exit;
 }
 die "Seconds must be nonnegative\n" if $seconds < 0;
+die "--clock-only requires a timed run (--seconds N)\n" if $clock_only && !$seconds;
 die "Poll interval must be 1 to 1000 ms\n" if $poll_ms < 1 || $poll_ms > 1000;
 $theme = File::Spec->rel2abs($theme);
 sub read_file ($path) {
@@ -134,7 +135,7 @@ my $ok = eval {
         }
         my $doc = $ctx->load_document($p->{path}) or die "Cannot load $p->{path}\n";
         push @live, { %$p, ctx => $ctx, win => $win, doc => $doc, dirty => 1,
-            frames => 0 };
+            frames => 0, dirty_frames => 0, event_frames => 0, toggles => 0 };
     }
     for my $s (@live) {
         my $doc = $s->{doc};
@@ -174,6 +175,7 @@ my $ok = eval {
         last if $quit;
         for my $name (splice @pending) {
             my ($s) = grep { $_->{name} eq $name } @live;
+            ++$s->{toggles};
             if ($s->{win}->is_visible) { $s->{win}->hide }
             else { $s->{win}->show; $s->{dirty} = 1 }
         }
@@ -187,7 +189,8 @@ my $ok = eval {
             $last_clock = $clock;
         }
         for my $s (@live) {
-            next unless $s->{win}->is_visible && ($s->{dirty} || $events);
+            next unless $s->{win}->is_visible && ($s->{dirty} || ($events && !$clock_only));
+            ++$s->{$s->{dirty} ? 'dirty_frames' : 'event_frames'};
             $s->{ctx}->update or die "RmlUi update failed\n";
             $s->{ctx}->render or die "RmlUi render failed\n";
             $s->{dirty} = 0;
@@ -224,7 +227,8 @@ if (defined $start) {
             ($memory->{Rss}//0)/1024, $memory->{Pss}/1024,
             (($memory->{Private_Clean}//0)+($memory->{Private_Dirty}//0))/1024;
     } else { say 'Shell memory: unavailable' }
-    say "$_->{name}: $_->{frames} frames" for @live;
+    say "Redraw mode: " . ($clock_only ? "clock/explicit changes only (diagnostic)" : "normal");
+    say "$_->{name}: $_->{frames} frames (dirty $_->{dirty_frames}, event-only $_->{event_frames}, toggles $_->{toggles})" for @live;
 }
 die $error unless $ok;
 die join('', @cleanup) if @cleanup;
