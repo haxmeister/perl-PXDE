@@ -242,8 +242,9 @@ changing the normal shell behavior.
 
 ## External provider experiment
 
-A provider is a normal program that prints one JSON object to stdout
-and exits successfully. It may use blocking I/O. It does not run inside
+A scheduled provider is a normal program that prints one JSON object to stdout
+and exits successfully. A persistent provider prints one JSON object per line
+and stays running. It may use blocking I/O. It does not run inside
 the shell process.
 
     perl tools/shell-experiment/provider-probe.pl
@@ -264,8 +265,8 @@ The caller drives tick() from its existing loop and calls stop()
 on shutdown, then continues driving the loop until busy() is false.
 Timeouts use pidfd SIGKILL on the direct child. This is not a sandbox
 and does not contain subprocesses or enforce CPU or memory limits.
-The manager currently supports at most 16 scheduled providers.
-It does not yet support persistent workers, removal, or automatic
+The manager currently supports at most 16 providers in total.
+It does not yet support removal or automatic
 execution from theme files. Visual themes must not authorize code.
 
 
@@ -306,6 +307,71 @@ A failed provider run leaves the previous data in place. The provider
 configuration is read at startup, not reloaded with the theme.
 
 This ID/data-source convention is a temporary adapter, not a permanent
-widget API. Persistent providers, actions, richer bindings, demand-based
+widget API. Actions, richer bindings, demand-based
 start/stop, stale-data indicators and subprocess containment are not
 implemented in this experiment.
+
+
+### Persistent providers
+
+A persistent provider stays alive and writes one complete JSON object
+per line to stdout. Flush each line so it reaches the shell promptly.
+For example:
+
+    use v5.36;
+    use JSON::PP qw(encode_json);
+    $| = 1;
+    my $count = 0;
+    while (1) {
+        say encode_json({ count => ++$count, pid => $$ });
+        sleep 1;
+    }
+
+Each object replaces the whole previous snapshot. It does not merge
+fields. Output is data only, not executable markup. Incomplete lines
+are buffered until a newline arrives, and complete lines are published
+while the child is still alive. Duplicate data does not change its
+revision. The shell still samples the latest snapshot once per second.
+
+Select the persistent mode in the trusted provider configuration:
+
+    {
+        "name": "counter",
+        "mode": "persistent",
+        "command": ["perl", "tools/shell-experiment/providers/counter.pl"],
+        "restart_delay": 5
+    }
+
+This object goes inside the provider configuration array. The default
+mode remains scheduled. Persistent providers do not use interval.
+They restart after exiting, even after a clean exit. The default restart
+delay is five seconds (minimum one second). They have no timeout by
+default, because an event-driven provider may be silent for hours.
+An optional timeout limits the wait for the first complete valid line
+and for subsequent complete valid lines.
+
+A line may contain up to 64 KiB before its newline. The manager limits
+a stream to 100 complete lines per one-second counting window. Invalid
+JSON, an oversized line, or excess lines stop that child and trigger
+a delayed restart. An incomplete final line is rejected. Last good data
+is kept. These limits are not a CPU or memory sandbox. The shell still
+does not supervise subprocess trees.
+
+Add this inside an RML body:
+
+    <div>Count: <span id="pxde-value-counter"
+         data-source="counter.count"></span></div>
+    <div>PID: <span id="pxde-value-pid"
+         data-source="counter.pid"></span></div>
+
+From the repository root:
+
+    prove -v tools/shell-experiment/providers.t
+    perl tools/shell-experiment/shell.pl --theme "$HOME/pxde-live-theme" \
+        --providers tools/shell-experiment/providers/persistent.json
+
+The example runs both the counter and scheduled mock weather provider.
+The count rises while the child PID stays the same. Quit the shell to
+stop its direct children. To test restart, terminate the displayed
+counter PID from another terminal and watch the count start over with
+a different PID. Providers currently have no input/action channel.
