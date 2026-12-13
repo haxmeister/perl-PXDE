@@ -1,0 +1,198 @@
+#!/usr/bin/env perl
+use v5.36;
+use FindBin qw($Bin);
+use File::Spec;
+use Getopt::Long qw(GetOptions);
+use JSON::PP qw(decode_json);
+use POSIX qw(SIGINT SIGTERM);
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
+
+my ($theme, $check, $desktop, $seconds, $help) =
+    ($ENV{PXDE_THEME_DIR} // "$Bin/themes/default", 0, 0, 0, 0);
+GetOptions('theme=s' => \$theme, 'check' => \$check, 'desktop' => \$desktop,
+    'seconds=i' => \$seconds, 'help' => \$help) or die "Invalid options\n";
+die "Unexpected arguments\n" if @ARGV;
+if ($help) {
+    say 'Usage: perl tools/shell-experiment/shell.pl [--theme DIR] [--check] [--desktop] [--seconds N]';
+    exit;
+}
+die "Seconds must be nonnegative\n" if $seconds < 0;
+$theme = File::Spec->rel2abs($theme);
+sub read_file ($path) {
+    die "Not a regular file: $path\n" unless -f $path;
+    open my $fh, '<:raw', $path or die "Cannot open $path: $!\n";
+    my $data = '';
+    while (1) {
+        my $n = read($fh, my $chunk, 65536);
+        die "Cannot read $path: $!\n" unless defined $n;
+        last unless $n;
+        $data .= $chunk;
+        die "File exceeds 1 MiB: $path\n" if length($data) > 1048576;
+    }
+    close $fh or die "Cannot close $path: $!\n";
+    return $data;
+}
+my $config = decode_json(read_file("$theme/shell.json"));
+die "Expected a surfaces array\n" unless ref($config) eq 'HASH'
+    && ref($config->{surfaces}) eq 'ARRAY' && @{$config->{surfaces}};
+die "Unknown shell option\n" if grep { $_ ne 'surfaces' } keys %$config;
+my (%seen, @surfaces);
+for my $s (@{$config->{surfaces}}) {
+    die "Invalid surface\n" unless ref($s) eq 'HASH';
+    die "Unknown surface option\n" if grep {
+        !/\A(?:name|type|document|width|height|x|y|edge|reserve|visible)\z/
+    } keys %$s;
+    my %p = (width => 600, height => 400, x => 40, y => 40,
+        edge => 'bottom', reserve => 0, visible => 1, %$s);
+    die "Invalid or duplicate surface name\n" unless ($p{name}//'') =~ /\A[a-z][a-z0-9_-]*\z/
+        && !$seen{$p{name}}++;
+    die "Invalid surface type\n" unless ($p{type}//'') =~ /\A(?:desktop|dock|popup)\z/;
+    die "Invalid document name\n" unless ($p{document}//'') =~ /\A[A-Za-z0-9_-][A-Za-z0-9_.-]*\.rml\z/;
+    for my $k (qw(width height)) {
+        die "Invalid $k\n" unless defined $p{$k} && $p{$k} =~ /\A[1-9][0-9]*\z/ && $p{$k} <= 16384;
+    }
+    for my $k (qw(x y)) {
+        die "Invalid $k\n" unless defined $p{$k} && $p{$k} =~ /\A-?[0-9]+\z/ && abs($p{$k}) <= 32768;
+    }
+    die "Invalid dock edge\n" unless $p{edge} =~ /\A(?:top|bottom)\z/;
+    for my $k (qw(reserve visible)) {
+        die "Invalid $k (use 0 or 1)\n" unless defined $p{$k} && $p{$k} =~ /\A[01]\z/;
+    }
+    $p{path} = "$theme/$p{document}";
+    read_file($p{path});
+    push @surfaces, \%p;
+}
+die "At most one desktop surface is supported\n" if grep_count('desktop') > 1;
+die "At least one surface must be visible\n" unless grep { $_->{visible} } @surfaces;
+sub grep_count ($type) { scalar grep { $_->{type} eq $type } @surfaces }
+if ($check) {
+    say "Theme OK: $theme (" . scalar(@surfaces) . " surfaces)";
+    exit;
+}
+
+die "An X11 DISPLAY is required\n" unless $ENV{DISPLAY};
+$ENV{SDL_VIDEO_DRIVER} = $ENV{SDL_VIDEODRIVER} = 'x11';
+require Linux::Event;
+Linux::Event->VERSION('0.122');
+require Linux::Event::Loop;
+require Linux::Event::Kernel::Signal;
+require RmlUi;
+RmlUi->VERSION('0.06');
+my $loop = Linux::Event::Loop->new;
+my ($quit, $signal, $watch, $dx, $dock, $owned, $start);
+my (@live, @pending);
+my ($pumps, $frames) = (0, 0);
+sub now () { clock_gettime(CLOCK_MONOTONIC) }
+my $ok = eval {
+    $signal = Linux::Event::Kernel::Signal->new(loop => $loop,
+        signals => [SIGINT, SIGTERM], on_signal => sub { $quit = 1 });
+    if ($desktop) {
+        require PXDE::Desktop::X11;
+        require PXDE::Panel::X11;
+        $dx = PXDE::Desktop::X11->new;
+        $dx->assert_no_desktop;
+        $dock = PXDE::Panel::X11->new;
+    }
+    die "RmlUi is already initialized\n" if RmlUi::is_initialized();
+    for my $p (@surfaces) {
+        my %opt = (title => "PXDE experiment: $p->{name}", hidden => 1,
+            borderless => $desktop ? 1 : 0, resizable => $desktop ? 0 : 1,
+            map { $_ => $p->{$_} } qw(width height x y));
+        my $g;
+        if ($desktop && $p->{type} eq 'desktop') {
+            $g = $dx->geometry;
+            @opt{qw(width height x y)} = ($g->{width}, $g->{height}, 0, 0);
+        } elsif ($desktop && $p->{type} eq 'dock') {
+            $g = $dock->geometry(edge => $p->{edge}, height => $p->{height});
+            @opt{qw(width height x y)} = @{$g}{qw(width height x y)};
+        }
+        my $ctx = $owned ? RmlUi::create_window($p->{name}, %opt) : RmlUi::open_window(%opt);
+        $owned = 1;
+        my $win = $ctx->window;
+        if ($desktop) {
+            my $native = $win->native_handle;
+            die "No X11 window ID\n" unless $native->{platform} eq 'x11' && $native->{window};
+            my $id = $native->{window};
+            if ($p->{type} eq 'desktop') { $dx->configure($id) }
+            elsif ($p->{type} eq 'dock') { $dock->configure_dock($id, $g, $p->{reserve}) }
+            else { $dock->configure_launcher($id) }
+        }
+        my $doc = $ctx->load_document($p->{path}) or die "Cannot load $p->{path}\n";
+        push @live, { %$p, ctx => $ctx, win => $win, doc => $doc, dirty => 1,
+            frames => 0 };
+    }
+    for my $s (@live) {
+        my $doc = $s->{doc};
+        # These optional IDs connect markup to shell actions. No Perl in themes.
+        for my $target (@live) {
+            my $name = $target->{name};
+            if (my $button = $doc->get_element_by_id("toggle-$name")) {
+                $button->add_event_listener(click => sub { push @pending, $name });
+            }
+        }
+        if (my $button = $doc->get_element_by_id('quit-shell')) {
+            $button->add_event_listener(click => sub { $quit = 1 });
+        }
+        $s->{clock} = $doc->get_element_by_id('clock');
+        $doc->show;
+        $s->{win}->show if $s->{visible};
+    }
+    $dock->close if $dock; undef $dock;
+    $dx->close if $dx; undef $dx;
+    if (RmlUi->can('event_fd')) {
+        my $fd = RmlUi::event_fd();
+        $watch = $loop->watch(fd => $fd, read => sub {}) if defined $fd;
+    }
+    $start = now();
+    my $last_clock = '';
+    while (!$quit) {
+        my $events = RmlUi::pump_events(256);
+        ++$pumps;
+        for my $s (@live) {
+            next unless $s->{win}->close_requested;
+            if ($s->{type} eq 'popup') { $s->{win}->hide; $quit = 1; }
+            else { $quit = 1 }
+        }
+        last if $quit;
+        for my $name (splice @pending) {
+            my ($s) = grep { $_->{name} eq $name } @live;
+            if ($s->{win}->is_visible) { $s->{win}->hide }
+            else { $s->{win}->show; $s->{dirty} = 1 }
+        }
+        my $clock = POSIX::strftime('%H:%M:%S', localtime);
+        if ($clock ne $last_clock) {
+            for my $s (@live) {
+                next unless $s->{clock};
+                $s->{clock}->set_inner_rml($clock);
+                $s->{dirty} = 1;
+            }
+            $last_clock = $clock;
+        }
+        for my $s (@live) {
+            next unless $s->{win}->is_visible && ($s->{dirty} || $events);
+            $s->{ctx}->update or die "RmlUi update failed\n";
+            $s->{ctx}->render or die "RmlUi render failed\n";
+            $s->{dirty} = 0;
+            ++$s->{frames}; ++$frames;
+        }
+        last if $seconds && now() - $start >= $seconds;
+        # A bounded fallback pump handles SDL events even without an event fd.
+        $loop->run_once($events >= 256 ? 0 : 20);
+    }
+    1;
+};
+my $error = $@;
+my @cleanup;
+for my $cb (
+    sub { $watch->cancel if $watch },
+    sub { RmlUi::shutdown() if $owned && RmlUi::is_initialized() },
+    sub { $dock->close if $dock },
+    sub { $dx->close if $dx },
+    sub { $signal->cancel if $signal },
+) { eval { $cb->(); 1 } or push @cleanup, $@ }
+if (defined $start) {
+    printf "Elapsed %.2fs; event pumps %d; rendered frames %d\n", now()-$start, $pumps, $frames;
+    say "$_->{name}: $_->{frames} frames" for @live;
+}
+die $error unless $ok;
+die join('', @cleanup) if @cleanup;
