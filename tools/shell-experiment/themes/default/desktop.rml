@@ -1,0 +1,11 @@
+<rml>
+<head><title>Desktop</title><link type="text/rcss" href="common.rcss"/></head>
+<body class="desktop">
+  <div class="heading">PXDE / SHELL EXPERIMENT</div>
+  <div class="clock" id="clock">--:--:--</div>
+  <p>One process. Independent surfaces.</p>
+  <button id="toggle-launcher">Toggle launcher</button>
+  <button id="toggle-panel">Toggle panel</button>
+  <button id="quit-shell">Quit</button>
+</body>
+</rml>
