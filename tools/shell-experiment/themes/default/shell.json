@@ -1,0 +1,34 @@
+{
+  "surfaces": [
+    {
+      "name": "desktop",
+      "type": "desktop",
+      "document": "desktop.rml",
+      "width": 800,
+      "height": 480,
+      "x": 30,
+      "y": 30
+    },
+    {
+      "name": "panel",
+      "type": "dock",
+      "document": "panel.rml",
+      "width": 800,
+      "height": 48,
+      "x": 30,
+      "y": 540,
+      "edge": "bottom",
+      "reserve": 1
+    },
+    {
+      "name": "launcher",
+      "type": "popup",
+      "document": "launcher.rml",
+      "width": 360,
+      "height": 220,
+      "x": 30,
+      "y": 280,
+      "visible": 0
+    }
+  ]
+}
