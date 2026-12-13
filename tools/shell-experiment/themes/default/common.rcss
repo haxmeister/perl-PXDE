@@ -23,3 +23,36 @@ button {
     margin-right: 8px;
 }
 button:hover { background-color: #386e5b; }
+
+/* Meter tracks have a fixed size. Widgets set the fill width or height. */
+.meter {
+    display: block;
+    width: 200px;
+    height: 12px;
+    background-color: #214a40;
+    border: 1px #66b994;
+    margin: 4px 0;
+}
+.meter-fill {
+    display: block;
+    width: 0%;
+    height: 100%;
+    background-color: #8df0b6;
+}
+.meter-vertical {
+    display: block;
+    position: relative;
+    width: 16px;
+    height: 100px;
+    background-color: #214a40;
+    border: 1px #66b994;
+}
+.meter-fill-vertical {
+    display: block;
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: 0%;
+    background-color: #8df0b6;
+}
