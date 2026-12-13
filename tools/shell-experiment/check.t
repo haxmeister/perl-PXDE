@@ -5,6 +5,7 @@ use lib "$Bin/lib";
 use PXDE::Experiment::Theme;
 use PXDE::Experiment::Layout;
 use PXDE::Experiment::Widgets;
+use PXDE::Experiment::System;
 use File::Temp qw(tempdir);
 use JSON::PP qw(encode_json);
 my $script = "$Bin/shell.pl";
@@ -119,4 +120,26 @@ is($doc->{'pxde-clock-short'}{value}, '&lt;&amp;&gt; % 03', 'format output is es
 $doc->{'pxde-clock-short'}{format} = '%n';
 ok(!eval { $widgets->bind($doc, ['pxde-clock-short']); 1 }, 'unsupported format rejected');
 ok(!eval { $widgets->bind($doc, ['pxde-date-missing']); 1 }, 'missing widget rejected');
+my $system = 'PXDE::Experiment::System';
+my $before = $system->cpu_counters("cpu 100 20 30 400 10 5 5 0 3 1\n");
+my $after = $system->cpu_counters("cpu 120 20 40 460 20 5 5 0 3 1\n");
+is_deeply($before, [570, 410], 'aggregate CPU excludes duplicate guest counters');
+is($system->cpu_percent($before, $after), 30, 'CPU usage from counter differences');
+ok(!defined $system->cpu_percent(undef, $after), 'first CPU sample unavailable');
+ok(!defined $system->cpu_percent($after, $before), 'reset CPU counters rejected');
+is($system->memory_percent("MemTotal: 1000 kB\nMemAvailable: 750 kB\n"), 25, 'memory usage from available memory');
+ok(!defined $system->memory_percent("MemTotal: 1000 kB\n"), 'missing memory counter unavailable');
+my $sysdoc = bless {
+    'pxde-cpu' => bless({}, 'TestWidget'),
+    'pxde-memory' => bless({}, 'TestWidget'),
+}, 'TestWidgetDoc';
+my $sysids = $widgets->ids('<div id="pxde-cpu"/><div id="pxde-memory"/>');
+is_deeply($sysids, ['pxde-cpu','pxde-memory'], 'system widgets discovered');
+my $sysbindings = $widgets->bind($sysdoc, $sysids);
+is($widgets->update($sysbindings, \@sample, {cpu=>12.4,memory=>25}), 2, 'system values displayed');
+is($sysdoc->{'pxde-cpu'}{value}, '12%', 'CPU rounded by default');
+is($sysdoc->{'pxde-memory'}{value}, '25%', 'memory percent displayed');
+is($widgets->update($sysbindings, \@sample, {cpu=>12.3,memory=>25}), 0, 'same displayed system values do not redraw');
+is($widgets->update($sysbindings, \@sample, {}), 2, 'unavailable values update widgets');
+is($sysdoc->{'pxde-cpu'}{value}, '--', 'unavailable CPU shown as placeholder');
 done_testing;
