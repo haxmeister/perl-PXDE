@@ -29,7 +29,7 @@ sub drive_until ($condition, $seconds = 5) {
     }
     return 0;
 }
-sub state ($name) { $manager->snapshot($name)->{state} }
+sub provider_state ($name) { $manager->snapshot($name)->{state} }
 sub add ($name, $code, %opt) {
     $manager->add(name => $name, command => [$^X, '-e', $code],
         interval => 60, timeout => 2, %opt);
@@ -39,10 +39,10 @@ add('slow', 'sleep 10', timeout => 0.4);
 add('invalid', 'print "not JSON"');
 add('large', 'print "x" x 70000');
 add('failed', 'print qq({"value":99}); exit 1');
-ok(drive_until(sub { state('fast') eq 'ready' }), 'fast provider returns');
+ok(drive_until(sub { provider_state('fast') eq 'ready' }), 'fast provider returns');
 is_deeply($manager->snapshot('fast')->{data}, {value=>42}, 'JSON data available');
 is($manager->snapshot('fast')->{revision}, 1, 'initial revision');
-ok(state('slow') ne 'ready', 'slow provider does not prevent fast result');
+ok(provider_state('slow') ne 'ready', 'slow provider does not prevent fast result');
 ok(drive_until(sub { !$manager->busy }), 'all initial children reaped');
 is($manager->snapshot('slow')->{error}, 'timeout', 'slow provider terminated');
 is($manager->snapshot('invalid')->{error}, 'invalid JSON object', 'invalid data rejected');
@@ -58,14 +58,14 @@ add('repeat', '', command => [$^X, '-e', q{
     close $fh;
     print qq({"value":7});
 }, $file], interval => 0.2);
-ok(drive_until(sub { state('repeat') eq 'error' }), 'scheduled retry ran');
+ok(drive_until(sub { provider_state('repeat') eq 'error' }), 'scheduled retry ran');
 is_deeply($manager->snapshot('repeat')->{data}, {value=>7}, 'last successful data retained');
 is($manager->snapshot('repeat')->{revision}, 1, 'failed retry does not change revision');
 my $copy = $manager->snapshot('repeat');
 $copy->{data}{value} = 999;
 is($manager->snapshot('repeat')->{data}{value}, 7, 'snapshot is independent');
 add('same', 'print qq({"value":1})', interval => 0.2);
-ok(drive_until(sub { state('same') eq 'ready' }), 'repeating provider ready');
+ok(drive_until(sub { provider_state('same') eq 'ready' }), 'repeating provider ready');
 my $end = now() + 0.7;
 while (now() < $end) { $manager->tick; $loop->run_once(20) }
 is($manager->snapshot('same')->{revision}, 1, 'unchanged results do not increment revision');
