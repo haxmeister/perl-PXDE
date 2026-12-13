@@ -111,6 +111,37 @@ Use span for inline text, or the vertical and horizontal classes
 for flex layouts. Existing personal theme copies are not changed
 by updates to the bundled theme.
 
+## Graphical meters
+
+A CPU or memory widget can also control the size of an element instead
+of showing text. Put the widget inside a fixed-size track:
+
+    <div>CPU: <span id="pxde-cpu"></span></div>
+    <div class="meter">
+        <div class="meter-fill" id="pxde-cpu-bar"
+             data-display="bar"></div>
+    </div>
+
+For a vertical meter that fills from the bottom:
+
+    <div class="meter-vertical">
+        <div class="meter-fill-vertical" id="pxde-memory-bar"
+             data-display="vertical-bar"></div>
+    </div>
+
+The bar mode sets the fill width; vertical-bar sets its height.
+The same CPU and memory data feed text and meter widgets. Each meter
+changes only when its rounded percentage changes. Use data-precision
+to control rounding. A missing reading gives an empty fill and sets
+data-available="0" on the fill. A valid reading sets it to "1".
+
+The bundled stylesheet provides the four meter classes. Copy those
+rules into an existing personal theme if needed. Change track size,
+fill color, borders and positioning in RCSS. A vertical track needs
+a fixed height, with the fill positioned at its bottom. The widget
+owns only its changing width or height, not the surrounding layout.
+Keep labels outside the fill element.
+
 ## Edit a running theme
 
 Leave the shell running and open your theme folder in an editor. Save
