@@ -124,4 +124,42 @@ cmp_ok($manager->snapshot('restart')->{data}{count}, '>=', 2, 'new child publish
 is(provider_state('stream'), 'running', 'other provider survives restarts and errors');
 $manager->stop;
 ok(drive_until(sub { !$manager->busy }), 'persistent shutdown reaps active children');
+$manager = PXDE::Experiment::Providers->new(loop => $loop);
+persistent('control', q{
+    use JSON::PP;
+    $| = 1;
+    my $n = 0;
+    say encode_json({count => $n});
+    while (<STDIN>) {
+        my $msg = decode_json($_);
+        ++$n if $msg->{action} eq 'increment';
+        $n = 0 if $msg->{action} eq 'reset';
+        say encode_json({count => $n});
+    }
+}, actions => ['increment', 'reset']);
+persistent('closed', q{ close STDIN; $|=1; print "{}\n"; sleep 30 },
+    actions => ['increment']);
+is_deeply($manager->action_targets,
+    [['closed','increment'],['control','increment'],['control','reset']],
+    'only configured actions exposed');
+ok(!$manager->send_action('control','increment'), 'action before start rejected');
+ok(!eval { add('bad', 'exit 0', actions => ['reset']); 1 }, 'scheduled actions rejected');
+ok(!eval { persistent('bad', 'exit 0', actions => ['bad-action']); 1 }, 'invalid action rejected');
+ok(drive_until(sub { $manager->revision('control') && $manager->revision('closed') }),
+    'interactive workers started');
+ok(!$manager->send_action('missing','reset'), 'unknown provider rejected');
+ok(!$manager->send_action('control','delete'), 'unapproved action rejected');
+ok($manager->send_action('control','increment'), 'approved action accepted');
+ok(drive_until(sub { ($manager->snapshot('control')->{data}{count} // -1) == 1 }),
+    'action result published');
+ok($manager->send_action('control','reset'), 'reset accepted');
+ok(drive_until(sub { ($manager->snapshot('control')->{data}{count} // -1) == 0 }),
+    'reset result published');
+ok(!$manager->send_action('closed','increment'), 'closed input rejected without aborting manager');
+my $accepted = 0;
+$accepted += $manager->send_action('control','increment') for 1..30;
+cmp_ok($accepted, '<=', 20, 'action burst limited');
+$manager->stop;
+ok(!$manager->send_action('control','reset'), 'action during shutdown rejected');
+ok(drive_until(sub { !$manager->busy }), 'interactive children reaped');
 done_testing;
