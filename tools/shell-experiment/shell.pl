@@ -1,19 +1,21 @@
 #!/usr/bin/env perl
 use v5.36;
 use FindBin qw($Bin);
+use lib "$Bin/lib";
+use PXDE::Experiment::Theme;
 use File::Spec;
 use Getopt::Long qw(GetOptions);
 use JSON::PP qw(decode_json);
 use POSIX qw(SIGINT SIGTERM);
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 
-my ($theme, $check, $desktop, $seconds, $help, $poll_ms, $clock_only) =
-    ($ENV{PXDE_THEME_DIR} // "$Bin/themes/default", 0, 0, 0, 0, 20, 0);
+my ($theme, $check, $desktop, $seconds, $help, $poll_ms, $clock_only, $watch_theme) =
+    ($ENV{PXDE_THEME_DIR} // "$Bin/themes/default", 0, 0, 0, 0, 20, 0, 1);
 GetOptions('theme=s' => \$theme, 'check' => \$check, 'desktop' => \$desktop,
-    'seconds=i' => \$seconds, 'poll-ms=i' => \$poll_ms, 'clock-only' => \$clock_only, 'help' => \$help) or die "Invalid options\n";
+    'seconds=i' => \$seconds, 'poll-ms=i' => \$poll_ms, 'clock-only' => \$clock_only, 'watch!' => \$watch_theme, 'help' => \$help) or die "Invalid options\n";
 die "Unexpected arguments\n" if @ARGV;
 if ($help) {
-    say 'Usage: perl tools/shell-experiment/shell.pl [--theme DIR] [--check] [--desktop] [--seconds N] [--poll-ms N] [--clock-only]';
+    say 'Usage: perl tools/shell-experiment/shell.pl [--theme DIR] [--check] [--desktop] [--seconds N] [--poll-ms N] [--clock-only] [--no-watch]';
     exit;
 }
 die "Seconds must be nonnegative\n" if $seconds < 0;
@@ -34,6 +36,7 @@ sub read_file ($path) {
     close $fh or die "Cannot close $path: $!\n";
     return $data;
 }
+my $theme_source = PXDE::Experiment::Theme->new($theme);
 my $config = decode_json(read_file("$theme/shell.json"));
 die "Expected a surfaces array\n" unless ref($config) eq 'HASH'
     && ref($config->{surfaces}) eq 'ARRAY' && @{$config->{surfaces}};
@@ -61,7 +64,7 @@ for my $s (@{$config->{surfaces}}) {
         die "Invalid $k (use 0 or 1)\n" unless defined $p{$k} && $p{$k} =~ /\A[01]\z/;
     }
     $p{path} = "$theme/$p{document}";
-    read_file($p{path});
+    $theme_source->source($p{document});
     push @surfaces, \%p;
 }
 die "At most one desktop surface is supported\n" if grep_count('desktop') > 1;
@@ -78,11 +81,14 @@ require Linux::Event;
 Linux::Event->VERSION('0.122');
 require Linux::Event::Loop;
 require Linux::Event::Kernel::Signal;
+require Linux::Event::Kernel::Inotify if $watch_theme;
 require RmlUi;
 RmlUi->VERSION('0.06');
 my $loop = Linux::Event::Loop->new;
 my ($quit, $signal, $watch, $dx, $dock, $owned, $start);
 my (@live, @pending);
+my ($inotify, $reload_at);
+my ($reload_ok, $reload_failed) = (0, 0);
 my ($pumps, $frames, $event_count, $empty_pumps, $fd_ready) = (0, 0, 0, 0, 0);
 my ($cpu_start, $elapsed, $cpu_used, $memory);
 sub cpu_time () {
@@ -99,6 +105,64 @@ sub memory_snapshot () {
     return \%kb;
 }
 sub now () { clock_gettime(CLOCK_MONOTONIC) }
+sub load_doc ($s) {
+    my ($rml, $url) = $theme_source->source($s->{document});
+    my $doc = $s->{ctx}->load_document_from_string($rml, $url)
+        or die "Cannot load $s->{document}\n";
+    return $doc;
+}
+sub bind_doc ($doc) {
+    for my $target (@live) {
+        my $name = $target->{name};
+        if (my $button = $doc->get_element_by_id("toggle-$name")) {
+            $button->add_event_listener(click => sub { push @pending, $name });
+        }
+    }
+    if (my $button = $doc->get_element_by_id('quit-shell')) {
+        $button->add_event_listener(click => sub { $quit = 1 });
+    }
+    return $doc->get_element_by_id('clock');
+}
+sub reload_documents () {
+    my @candidate;
+    my $ok = eval {
+        # Load and bind every candidate before replacing any old document.
+        for my $s (@live) {
+            my $doc = load_doc($s);
+            my $entry = { surface => $s, doc => $doc };
+            push @candidate, $entry;
+            $entry->{clock} = bind_doc($doc);
+            $entry->{clock}->set_inner_rml(POSIX::strftime('%H:%M:%S', localtime))
+                if $entry->{clock};
+        }
+        for my $c (@candidate) {
+            $c->{doc}->show;
+            $c->{surface}{ctx}->update or die "RmlUi update failed\n";
+        }
+        1;
+    };
+    unless ($ok) {
+        my $error = $@;
+        # Close only the candidates; leave old documents and actions in place.
+        for my $c (reverse @candidate) {
+            eval { $c->{doc}->close; 1 } or warn "Candidate cleanup failed: $@";
+        }
+        $_->{dirty} = 1 for @live;
+        ++$reload_failed;
+        warn "Theme reload failed (kept previous documents): $error";
+        return;
+    }
+    for my $c (@candidate) {
+        my $s = $c->{surface};
+        $s->{doc}->close;
+        $s->{doc} = $c->{doc};
+        $s->{clock} = $c->{clock};
+        $s->{dirty} = 1;
+    }
+    ++$reload_ok;
+    warn "Theme reloaded (" . scalar(@candidate) . " documents)\n";
+    return;
+}
 my $ok = eval {
     $signal = Linux::Event::Kernel::Signal->new(loop => $loop,
         signals => [SIGINT, SIGTERM], on_signal => sub { $quit = 1 });
@@ -133,23 +197,13 @@ my $ok = eval {
             elsif ($p->{type} eq 'dock') { $dock->configure_dock($id, $g, $p->{reserve}) }
             else { $dock->configure_launcher($id) }
         }
-        my $doc = $ctx->load_document($p->{path}) or die "Cannot load $p->{path}\n";
+        my $doc = load_doc({ %$p, ctx => $ctx });
         push @live, { %$p, ctx => $ctx, win => $win, doc => $doc, dirty => 1,
             frames => 0, dirty_frames => 0, event_frames => 0, toggles => 0 };
     }
     for my $s (@live) {
         my $doc = $s->{doc};
-        # These optional IDs connect markup to shell actions. No Perl in themes.
-        for my $target (@live) {
-            my $name = $target->{name};
-            if (my $button = $doc->get_element_by_id("toggle-$name")) {
-                $button->add_event_listener(click => sub { push @pending, $name });
-            }
-        }
-        if (my $button = $doc->get_element_by_id('quit-shell')) {
-            $button->add_event_listener(click => sub { $quit = 1 });
-        }
-        $s->{clock} = $doc->get_element_by_id('clock');
+        $s->{clock} = bind_doc($doc);
         $doc->show;
         $s->{win}->show if $s->{visible};
     }
@@ -158,6 +212,20 @@ my $ok = eval {
     if (RmlUi->can('event_fd')) {
         my $fd = RmlUi::event_fd();
         $watch = $loop->watch(fd => $fd, read => sub { ++$fd_ready }) if defined $fd;
+    }
+    if ($watch_theme) {
+        $inotify = Linux::Event::Kernel::Inotify->new(loop => $loop,
+            on_overflow => sub { $reload_at = now() + 0.15 });
+        my $changed = sub ($event) {
+            my $name = $event->name // '';
+            if ($name eq 'shell.json') {
+                warn "Surface layout changed; restart to apply shell.json\n";
+            } elsif ($name =~ /\A[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:rml|rcss)\z/) {
+                $reload_at = now() + 0.15;
+            }
+        };
+        $inotify->watch($theme, only_dir => 1, on_close_write => $changed,
+            on_moved_to => $changed, on_delete => $changed, on_moved_from => $changed);
     }
     $start = now();
     $cpu_start = cpu_time();
@@ -179,6 +247,10 @@ my $ok = eval {
             if ($s->{win}->is_visible) { $s->{win}->hide }
             else { $s->{win}->show; $s->{dirty} = 1 }
         }
+        if (defined $reload_at && now() >= $reload_at) {
+            undef $reload_at;
+            reload_documents();
+        }
         my $clock = POSIX::strftime('%H:%M:%S', localtime);
         if ($clock ne $last_clock) {
             for my $s (@live) {
@@ -198,7 +270,12 @@ my $ok = eval {
         }
         last if $seconds && now() - $start >= $seconds;
         # A bounded fallback pump handles SDL events even without an event fd.
-        $loop->run_once($events >= 256 ? 0 : $poll_ms);
+        my $wait = $poll_ms;
+        if (defined $reload_at) {
+            my $ms = int(($reload_at - now()) * 1000 + 0.999);
+            $wait = $ms > 0 ? $ms : 0 if $ms < $wait;
+        }
+        $loop->run_once($events >= 256 ? 0 : $wait);
     }
     $elapsed = now() - $start;
     $cpu_used = cpu_time() - $cpu_start;
@@ -208,6 +285,7 @@ my $ok = eval {
 my $error = $@;
 my @cleanup;
 for my $cb (
+    sub { $inotify->close if $inotify },
     sub { $watch->cancel if $watch },
     sub { RmlUi::shutdown() if $owned && RmlUi::is_initialized() },
     sub { $dock->close if $dock },
@@ -227,6 +305,7 @@ if (defined $start) {
             ($memory->{Rss}//0)/1024, $memory->{Pss}/1024,
             (($memory->{Private_Clean}//0)+($memory->{Private_Dirty}//0))/1024;
     } else { say 'Shell memory: unavailable' }
+    say "Theme reloads: $reload_ok successful, $reload_failed failed";
     say "Redraw mode: " . ($clock_only ? "clock/explicit changes only (diagnostic)" : "normal");
     say "$_->{name}: $_->{frames} frames (dirty $_->{dirty_frames}, event-only $_->{event_frames}, toggles $_->{toggles})" for @live;
 }
