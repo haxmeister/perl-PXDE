@@ -57,7 +57,30 @@ A surface name must be unique; a document is a local .rml filename.
 The optional element ID clock shows the time. A button with the ID
 toggle-NAME shows or hides the surface with that name. A button with the
 ID quit-shell stops the test. The theme cannot run Perl through these
-bindings. Restart the test after edits; live reload is future work.
+bindings.
+
+## Edit a running theme
+
+Leave the shell running and open your theme folder in an editor. Save
+changes to a top-level RML or RCSS file. The shell uses Linux::Event's
+inotify watcher to reload the documents after a short delay. It does
+not create new native windows or restart its event loop. The launcher
+stays hidden if it was hidden before the edit. The clock and buttons
+are connected again in the new documents.
+
+Use local stylesheets with this form in the RML head:
+
+    <link type="text/rcss" href="common.rcss"/>
+
+The shell reads the stylesheet fresh on each reload. If a file is
+missing, incomplete, or fails to load, the old documents are kept.
+RmlUi can recover from some markup and style errors, so not every
+invalid edit can be detected. Check the terminal for messages.
+
+Changing shell.json still requires a restart. Live changes to window
+size, position, and surface count are not supported yet. Image and SVG
+asset changes are not watched in this step. Use --no-watch to turn off
+live reload, for example in a controlled performance test.
 
 ## Measure it
 
@@ -88,7 +111,7 @@ visible surfaces, same resolution, graphics driver, theme, and duration.
 
 This first test uses a bounded SDL event pump and draws visible surfaces
 on input or clock changes. Input may mark all visible surfaces for redraw.
-It does not yet schedule RCSS animations or support live theme reload.
+It does not yet schedule RCSS animations.
 The launcher is a placeholder; task lists, app launching, and session
 actions are not connected yet. This is a test of the layout and runtime,
 not a fair performance comparison with a fully working PXDE session.
