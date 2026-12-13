@@ -7,16 +7,17 @@ use JSON::PP qw(decode_json);
 use POSIX qw(SIGINT SIGTERM);
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 
-my ($theme, $check, $desktop, $seconds, $help) =
-    ($ENV{PXDE_THEME_DIR} // "$Bin/themes/default", 0, 0, 0, 0);
+my ($theme, $check, $desktop, $seconds, $help, $poll_ms) =
+    ($ENV{PXDE_THEME_DIR} // "$Bin/themes/default", 0, 0, 0, 0, 20);
 GetOptions('theme=s' => \$theme, 'check' => \$check, 'desktop' => \$desktop,
-    'seconds=i' => \$seconds, 'help' => \$help) or die "Invalid options\n";
+    'seconds=i' => \$seconds, 'poll-ms=i' => \$poll_ms, 'help' => \$help) or die "Invalid options\n";
 die "Unexpected arguments\n" if @ARGV;
 if ($help) {
-    say 'Usage: perl tools/shell-experiment/shell.pl [--theme DIR] [--check] [--desktop] [--seconds N]';
+    say 'Usage: perl tools/shell-experiment/shell.pl [--theme DIR] [--check] [--desktop] [--seconds N] [--poll-ms N]';
     exit;
 }
 die "Seconds must be nonnegative\n" if $seconds < 0;
+die "Poll interval must be 1 to 1000 ms\n" if $poll_ms < 1 || $poll_ms > 1000;
 $theme = File::Spec->rel2abs($theme);
 sub read_file ($path) {
     die "Not a regular file: $path\n" unless -f $path;
@@ -81,7 +82,21 @@ RmlUi->VERSION('0.06');
 my $loop = Linux::Event::Loop->new;
 my ($quit, $signal, $watch, $dx, $dock, $owned, $start);
 my (@live, @pending);
-my ($pumps, $frames) = (0, 0);
+my ($pumps, $frames, $event_count, $empty_pumps, $fd_ready) = (0, 0, 0, 0, 0);
+my ($cpu_start, $elapsed, $cpu_used, $memory);
+sub cpu_time () {
+    my ($user, $system) = times;
+    return $user + $system;
+}
+sub memory_snapshot () {
+    open my $fh, '<', '/proc/self/smaps_rollup' or return;
+    my %kb;
+    while (my $line = <$fh>) {
+        $kb{$1} = $2 if $line =~ /\A(Rss|Pss|Private_Clean|Private_Dirty):\s+(\d+)\s+kB/;
+    }
+    close $fh;
+    return \%kb;
+}
 sub now () { clock_gettime(CLOCK_MONOTONIC) }
 my $ok = eval {
     $signal = Linux::Event::Kernel::Signal->new(loop => $loop,
@@ -141,13 +156,16 @@ my $ok = eval {
     $dx->close if $dx; undef $dx;
     if (RmlUi->can('event_fd')) {
         my $fd = RmlUi::event_fd();
-        $watch = $loop->watch(fd => $fd, read => sub {}) if defined $fd;
+        $watch = $loop->watch(fd => $fd, read => sub { ++$fd_ready }) if defined $fd;
     }
     $start = now();
+    $cpu_start = cpu_time();
     my $last_clock = '';
     while (!$quit) {
         my $events = RmlUi::pump_events(256);
         ++$pumps;
+        $event_count += $events;
+        ++$empty_pumps unless $events;
         for my $s (@live) {
             next unless $s->{win}->close_requested;
             if ($s->{type} eq 'popup') { $s->{win}->hide; $quit = 1; }
@@ -177,8 +195,11 @@ my $ok = eval {
         }
         last if $seconds && now() - $start >= $seconds;
         # A bounded fallback pump handles SDL events even without an event fd.
-        $loop->run_once($events >= 256 ? 0 : 20);
+        $loop->run_once($events >= 256 ? 0 : $poll_ms);
     }
+    $elapsed = now() - $start;
+    $cpu_used = cpu_time() - $cpu_start;
+    $memory = memory_snapshot();
     1;
 };
 my $error = $@;
@@ -191,7 +212,18 @@ for my $cb (
     sub { $signal->cancel if $signal },
 ) { eval { $cb->(); 1 } or push @cleanup, $@ }
 if (defined $start) {
-    printf "Elapsed %.2fs; event pumps %d; rendered frames %d\n", now()-$start, $pumps, $frames;
+    printf "Elapsed %.2fs; event pumps %d; rendered frames %d\n",
+        $elapsed // (now()-$start), $pumps, $frames;
+    printf "Events %d; empty pumps %d; SDL fd callbacks %d; fallback %d ms\n",
+        $event_count, $empty_pumps, $fd_ready, $poll_ms;
+    if (defined $cpu_used && $elapsed > 0) {
+        printf "Shell CPU %.3fs (%.3f%% of one core)\n", $cpu_used, 100 * $cpu_used / $elapsed;
+    }
+    if ($memory && exists $memory->{Pss}) {
+        printf "Shell memory RSS %.2f MiB; PSS %.2f MiB; private clean+dirty %.2f MiB\n",
+            ($memory->{Rss}//0)/1024, $memory->{Pss}/1024,
+            (($memory->{Private_Clean}//0)+($memory->{Private_Dirty}//0))/1024;
+    } else { say 'Shell memory: unavailable' }
     say "$_->{name}: $_->{frames} frames" for @live;
 }
 die $error unless $ok;
