@@ -1,3 +1,8 @@
+/* Familiar HTML-style block layout; themes can override this. */
+div { display: block; }
+.vertical { display: flex; flex-direction: column; }
+.horizontal { display: flex; flex-direction: row; }
+
 body {
     font-family: LatoLatin;
     font-size: 16px;
