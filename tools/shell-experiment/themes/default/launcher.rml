@@ -1,0 +1,8 @@
+<rml>
+<head><title>Launcher</title><link type="text/rcss" href="common.rcss"/></head>
+<body class="launcher">
+  <div class="heading">Applications</div>
+  <p>This is a test surface, not a working app list yet.</p>
+  <button id="toggle-launcher">Hide</button>
+</body>
+</rml>
