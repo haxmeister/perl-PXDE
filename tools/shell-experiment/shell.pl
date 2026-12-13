@@ -6,6 +6,7 @@ use PXDE::Experiment::Theme;
 use PXDE::Experiment::Layout;
 use PXDE::Experiment::Widgets;
 use PXDE::Experiment::System;
+use PXDE::Experiment::Providers;
 use File::Spec;
 use Getopt::Long qw(GetOptions);
 use JSON::PP qw(decode_json);
@@ -14,11 +15,12 @@ use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 
 my ($theme, $check, $desktop, $seconds, $help, $poll_ms, $clock_only, $watch_theme) =
     ($ENV{PXDE_THEME_DIR} // "$Bin/themes/default", 0, 0, 0, 0, 20, 0, 1);
-GetOptions('theme=s' => \$theme, 'check' => \$check, 'desktop' => \$desktop,
+my $provider_config;
+GetOptions('providers=s' => \$provider_config, 'theme=s' => \$theme, 'check' => \$check, 'desktop' => \$desktop,
     'seconds=i' => \$seconds, 'poll-ms=i' => \$poll_ms, 'clock-only' => \$clock_only, 'watch!' => \$watch_theme, 'help' => \$help) or die "Invalid options\n";
 die "Unexpected arguments\n" if @ARGV;
 if ($help) {
-    say 'Usage: perl tools/shell-experiment/shell.pl [--theme DIR] [--check] [--desktop] [--seconds N] [--poll-ms N] [--clock-only] [--no-watch]';
+    say 'Usage: perl tools/shell-experiment/shell.pl [--theme DIR] [--providers FILE] [--check] [--desktop] [--seconds N] [--poll-ms N] [--clock-only] [--no-watch]';
     exit;
 }
 die "Seconds must be nonnegative\n" if $seconds < 0;
@@ -96,6 +98,20 @@ my ($quit, $signal, $watch, $dx, $dock, $owned, $start);
 my (@live, @pending);
 my $system_provider = PXDE::Experiment::System->new;
 my $system_snapshot = {};
+my $provider_manager = PXDE::Experiment::Providers->new(loop => $loop);
+my $provider_snapshot = {};
+my (%provider_revision);
+if (defined $provider_config) {
+    # Deliberate opt-in only: the theme cannot supply executable commands.
+    my $config = decode_json(read_file($provider_config));
+    die "Expected a provider configuration array\n" unless ref($config) eq 'ARRAY';
+    for my $entry (@$config) {
+        die "Invalid provider entry\n" unless ref($entry) eq 'HASH';
+        die "Unknown provider option\n" if grep { !/\A(?:name|command|interval|timeout)\z/ } keys %$entry;
+        $provider_manager->add(%$entry);
+        $provider_revision{$entry->{name}} = 0;
+    }
+}
 my $window_serial = 0;
 my ($inotify, $reload_at, $layout_pending, $documents_pending);
 my ($layout_ok, $layout_failed, $topology_committing) = (0, 0, 0);
@@ -148,7 +164,7 @@ sub reload_documents () {
             $entry->{bound} = {};
             bind_doc($doc, \@live, $entry->{bound});
             $entry->{widgets} = PXDE::Experiment::Widgets->bind($doc, $ids);
-            PXDE::Experiment::Widgets->update($entry->{widgets}, [localtime], $system_snapshot);
+            PXDE::Experiment::Widgets->update($entry->{widgets}, [localtime], $system_snapshot, $provider_snapshot);
         }
         for my $c (@candidate) {
             $c->{doc}->show;
@@ -259,7 +275,7 @@ sub apply_topology ($plan) {
             my $s = create_surface($p, $desktop_x, $panel_x);
             push @added, $s;
             bind_doc($s->{doc}, \@future, $s->{bound});
-            PXDE::Experiment::Widgets->update($s->{widgets}, [localtime], $system_snapshot);
+            PXDE::Experiment::Widgets->update($s->{widgets}, [localtime], $system_snapshot, $provider_snapshot);
             $s->{doc}->show;
             $s->{ctx}->update or die "New surface update failed\n";
         }
@@ -436,6 +452,7 @@ my $ok = eval {
             if ($layout_pending) { $layout_pending = 0; reload_layout() }
             if ($documents_pending) { $documents_pending = 0; reload_documents() }
         }
+        $provider_manager->tick;
         my $second = time;
         if (!defined $last_second || $second != $last_second) {
             my $snapshot = [localtime($second)];
@@ -444,8 +461,16 @@ my $ok = eval {
                 $wanted{$_->{kind}} = 1 for grep { $_->{kind} } @{$s->{widgets}};
             }
             $system_snapshot = $system_provider->sample(\%wanted);
+            for my $name (sort keys %provider_revision) {
+                my $revision = $provider_manager->revision($name);
+                next if $revision == $provider_revision{$name};
+                my $result = $provider_manager->snapshot($name);
+                $provider_snapshot->{$name} = $result->{data};
+                $provider_revision{$name} = $revision;
+                warn "Provider $name published revision $revision\n";
+            }
             for my $s (@live) {
-                $s->{dirty} = 1 if PXDE::Experiment::Widgets->update($s->{widgets}, $snapshot, $system_snapshot);
+                $s->{dirty} = 1 if PXDE::Experiment::Widgets->update($s->{widgets}, $snapshot, $system_snapshot, $provider_snapshot);
             }
             $last_second = $second;
         }
@@ -474,6 +499,14 @@ my $ok = eval {
 my $error = $@;
 my @cleanup;
 for my $cb (
+    sub {
+        $provider_manager->stop;
+        my $deadline = now() + 5;
+        while ($provider_manager->busy && now() < $deadline) {
+            $loop->run_once(20);
+        }
+        die "Provider shutdown did not finish\n" if $provider_manager->busy;
+    },
     sub { $inotify->close if $inotify },
     sub { $watch->cancel if $watch },
     sub { RmlUi::shutdown() if $owned && RmlUi::is_initialized() },
