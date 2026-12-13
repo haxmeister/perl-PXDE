@@ -82,6 +82,35 @@ when its displayed text changes. A date-only surface does not need to
 redraw every second just for its date. Other events can still cause
 redraws. Live reload binds the new widgets automatically.
 
+## System monitor widgets
+
+Add these to any RML body:
+
+    <div>CPU: <span id="pxde-cpu"></span></div>
+    <div>Memory: <span id="pxde-memory"></span></div>
+    <div>CPU: <span id="pxde-cpu-detail" data-precision="1"></span></div>
+
+Each widget shows a percentage. Add a unique suffix to the ID for
+more copies in the same document. Use data-precision="0", "1" or "2"
+to choose the number of decimal places. The default is zero.
+
+CPU is the busy percentage across all CPUs, based on /proc/stat.
+Idle and I/O wait count as idle. The first sample needs a second
+reading, so it shows -- until then. Memory is total minus available
+memory, as a percentage of total memory from /proc/meminfo.
+These are system metrics, not metrics for the shell process.
+
+The shell reads each requested metric once per second, even when
+several windows use it. If no loaded widget needs a metric, that
+file is not read. A hidden window can still request a metric.
+Missing data shows --. Only changed display values mark a surface
+dirty.
+
+The default common.rcss now gives div elements block layout.
+Use span for inline text, or the vertical and horizontal classes
+for flex layouts. Existing personal theme copies are not changed
+by updates to the bundled theme.
+
 ## Edit a running theme
 
 Leave the shell running and open your theme folder in an editor. Save
