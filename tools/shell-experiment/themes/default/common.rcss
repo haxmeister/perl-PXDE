@@ -1,0 +1,20 @@
+body {
+    font-family: LatoLatin;
+    font-size: 16px;
+    color: #8df0b6;
+    background-color: #102326;
+    margin: 0;
+    padding: 12px;
+}
+body.desktop { padding: 30px; }
+body.panel { padding: 4px 12px; }
+.heading { font-size: 22px; color: #afffd0; }
+.clock { font-size: 40px; margin: 18px 0; }
+button {
+    display: inline-block;
+    background-color: #214a40;
+    border: 1px #66b994;
+    padding: 5px 12px;
+    margin-right: 8px;
+}
+button:hover { background-color: #386e5b; }
