@@ -26,7 +26,11 @@ sub bind ($class, $doc, $ids) {
             my $precision = $element->get_attribute('data-precision') // 0;
             die "Invalid data-precision on $id (use 0, 1 or 2)\n"
                 unless $precision =~ /\A[012]\z/;
-            push @widgets, { element => $element, kind => $kind, precision => $precision };
+            my $display = $element->get_attribute('data-display') // 'text';
+            die "Invalid data-display on $id (use text, bar or vertical-bar)\n"
+                unless $display =~ /\A(?:text|bar|vertical-bar)\z/;
+            push @widgets, { element => $element, kind => $kind,
+                precision => $precision, display => $display };
             next;
         }
         my $date = $id =~ /\Apxde-date(?:-|\z)/;
@@ -54,6 +58,20 @@ sub update ($class, $widgets, $snapshot, $system = {}) {
             $value = strftime($widget->{format}, @$snapshot);
         }
         next if defined $widget->{last} && $widget->{last} eq $value;
+        my $display = $widget->{display} // 'text';
+        if ($display ne 'text') {
+            my $property = $display eq 'bar' ? 'width' : 'height';
+            my $available = $value ne '--';
+            my $size = $available ? $value : '0%';
+            # The provider returns percentages in [0,100]. Only a single
+            # dimension is changed; the theme owns every other style.
+            $widget->{element}->set_property($property, $size)
+                or die "Cannot set meter $property\n";
+            $widget->{element}->set_attribute('data-available', $available ? '1' : '0');
+            $widget->{last} = $value;
+            ++$changed;
+            next;
+        }
         my $text = $value;
         $text =~ s/&/&amp;/g;
         $text =~ s/</&lt;/g;
