@@ -23,7 +23,10 @@ sub stop_child ($reason) {
     return if $done || defined $failure;
     $failure = $reason;
     $stop_at = now();
-    $child->signal(SIGKILL) if $child;
+    # Exit can race the timeout or the final stdout drain.
+    if ($child) {
+        eval { $child->signal(SIGKILL); 1 } or warn "Signal request failed: $@";
+    }
 }
 my $signals = Linux::Event::Kernel::Signal->new(
     loop => $loop, signals => [SIGINT, SIGTERM],
