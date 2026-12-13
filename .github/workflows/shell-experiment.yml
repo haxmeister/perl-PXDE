@@ -1,0 +1,16 @@
+name: Shell experiment
+on:
+  push:
+    branches: ['experiment/unified-shell']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  config:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: shogo82148/actions-setup-perl@c3e9892cade8a01db1a8498b756f48d6ca98b678
+        with:
+          perl-version: '5.36'
+      - run: prove -v tools/shell-experiment/check.t
