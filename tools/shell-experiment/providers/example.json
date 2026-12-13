@@ -1,0 +1,11 @@
+[
+    {
+        "name": "weather",
+        "command": [
+            "perl",
+            "tools/shell-experiment/providers/slow-weather.pl"
+        ],
+        "interval": 15,
+        "timeout": 8
+    }
+]
