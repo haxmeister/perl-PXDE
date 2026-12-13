@@ -28,4 +28,7 @@ isnt(check({surfaces => [{%$surface, document=>'missing.rml'}]}), 0, 'missing do
 isnt(check({surfaces => [{%$surface, height=>0}]}), 0, 'bad dimensions rejected');
 isnt(check({surfaces => [{%$surface, visible=>0}]}), 0, 'all hidden rejected');
 isnt(check({surfaces => [{%$surface, type=>'unknown'}]}), 0, 'unknown type rejected');
+is(system('sh', '-n', "$Bin/nested.sh"), 0, 'nested helper shell syntax');
+isnt(system($^X, $script, '--check', '--poll-ms', '0'), 0, 'zero poll interval rejected');
+is(system($^X, $script, '--theme', "$Bin/themes/default", '--check', '--poll-ms', '50'), 0, 'custom poll interval accepted');
 done_testing;
