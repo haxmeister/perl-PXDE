@@ -126,6 +126,7 @@ $manager->stop;
 ok(drive_until(sub { !$manager->busy }), 'persistent shutdown reaps active children');
 $manager = PXDE::Experiment::Providers->new(loop => $loop);
 persistent('control', q{
+    use v5.36;
     use JSON::PP;
     $| = 1;
     my $n = 0;
@@ -146,7 +147,9 @@ ok(!$manager->send_action('control','increment'), 'action before start rejected'
 ok(!eval { add('bad', 'exit 0', actions => ['reset']); 1 }, 'scheduled actions rejected');
 ok(!eval { persistent('bad', 'exit 0', actions => ['bad-action']); 1 }, 'invalid action rejected');
 ok(drive_until(sub { $manager->revision('control') && $manager->revision('closed') }),
-    'interactive workers started');
+    'interactive workers started') or diag explain {
+        control => $manager->snapshot('control'), closed => $manager->snapshot('closed'),
+    };
 ok(!$manager->send_action('missing','reset'), 'unknown provider rejected');
 ok(!$manager->send_action('control','delete'), 'unapproved action rejected');
 ok($manager->send_action('control','increment'), 'approved action accepted');
