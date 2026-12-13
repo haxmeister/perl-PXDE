@@ -119,6 +119,11 @@ sub tick ($self) {
     }
 }
 
+sub revision ($self, $name) {
+    my $entry = $self->{entries}{$name} or die "Unknown provider\n";
+    return $entry->{revision};
+}
+
 sub snapshot ($self, $name) {
     my $entry = $self->{entries}{$name} or die "Unknown provider\n";
     # Return a new copy, not a reference into internal storage.
