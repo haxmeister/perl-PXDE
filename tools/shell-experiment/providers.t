@@ -73,4 +73,55 @@ add('shutdown', 'sleep 10', timeout => 60);
 $manager->tick;
 $manager->stop;
 ok(drive_until(sub { !$manager->busy }), 'shutdown terminates and reaps children');
+# Use a fresh manager after the scheduled-provider shutdown test.
+$manager = PXDE::Experiment::Providers->new(loop => $loop);
+sub persistent ($name, $code, %opt) {
+    $manager->add(name => $name, command => [$^X, '-e', $code],
+        mode => 'persistent', %opt);
+}
+persistent('stream', q{
+    $| = 1;
+    print '{"value":';
+    select undef, undef, undef, 0.1;
+    print "1}\n{\"value\":2}\n{\"value\":2}\n";
+    sleep 30;
+});
+persistent('broken', q{
+    $| = 1;
+    print "{\"value\":9}\ninvalid\n";
+    sleep 30;
+});
+persistent('partial', q{ print '{"value":3}' });
+persistent('huge', q{ $| = 1; print "x" x 70000; sleep 30 });
+persistent('silent', q{ sleep 30 }, timeout => 0.4);
+persistent('flood', q{ $| = 1; print "{}\n" x 101; sleep 30 });
+my $restart_file = "$dir/restart";
+persistent('restart', '', command => [$^X, '-e', q{
+    my $file = shift;
+    my $n = 0;
+    if (open my $in, '<', $file) { $n = <$in>; close $in }
+    ++$n;
+    open my $out, '>', $file or die $!;
+    print {$out} $n;
+    close $out;
+    print "{\"count\":$n}\n";
+}, $restart_file], restart_delay => 1);
+ok(drive_until(sub { $manager->revision('stream') >= 2 }), 'split and combined stream messages received');
+is($manager->snapshot('stream')->{data}{value}, 2, 'latest full snapshot visible before exit');
+is($manager->revision('stream'), 2, 'duplicate stream update ignored');
+is(provider_state('stream'), 'running', 'stream remains alive without default timeout');
+ok(drive_until(sub {
+    !grep { provider_state($_) ne 'error' } qw(broken partial huge silent flood)
+}), 'bad streams stopped independently');
+is($manager->snapshot('broken')->{error}, 'invalid JSON object', 'malformed line rejected');
+is($manager->snapshot('broken')->{data}{value}, 9, 'last good stream value retained');
+is($manager->snapshot('partial')->{error}, 'incomplete JSON line', 'unterminated line rejected');
+is($manager->snapshot('huge')->{error}, 'output limit', 'oversized stream frame rejected');
+is($manager->snapshot('silent')->{error}, 'timeout', 'optional stream idle timeout');
+is($manager->snapshot('flood')->{error}, 'update rate limit', 'stream flood limited');
+ok(drive_until(sub { $manager->revision('restart') >= 2 }), 'exited persistent provider restarted');
+cmp_ok($manager->snapshot('restart')->{data}{count}, '>=', 2, 'new child published data');
+is(provider_state('stream'), 'running', 'other provider survives restarts and errors');
+$manager->stop;
+ok(drive_until(sub { !$manager->busy }), 'persistent shutdown reaps active children');
 done_testing;
