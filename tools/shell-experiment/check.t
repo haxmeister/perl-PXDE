@@ -163,4 +163,23 @@ is($meterdoc->{'pxde-memory-meter'}{properties}{height}, '0%', 'missing data cle
 is($meterdoc->{'pxde-cpu-meter'}{attributes}{'data-available'}, '0', 'unavailable distinct from zero');
 $meterdoc->{'pxde-cpu-meter'}{attributes}{'data-display'} = 'unknown';
 ok(!eval { $widgets->bind($meterdoc, ['pxde-cpu-meter']); 1 }, 'invalid meter display rejected');
+my $external_doc = bless {
+    'pxde-value-demo' => bless({attributes=>{'data-source'=>'weather.temperature'}}, 'TestWidget'),
+    'pxde-value-label' => bless({attributes=>{'data-source'=>'weather.conditions'}}, 'TestWidget'),
+}, 'TestWidgetDoc';
+my $external_ids = $widgets->ids('<span id="pxde-value-demo"/><span id="pxde-value-label"/>');
+is_deeply($external_ids, ['pxde-value-demo','pxde-value-label'], 'external value IDs discovered');
+my $external = $widgets->bind($external_doc, $external_ids);
+is($widgets->update($external, \@sample), 2, 'unavailable values initialized');
+is($external_doc->{'pxde-value-demo'}{value}, '--', 'missing provider placeholder');
+my $external_data = {weather=>{temperature=>0, conditions=>'<sunny>&'}};
+is($widgets->update($external, \@sample, {}, $external_data), 2, 'external fields updated');
+is($external_doc->{'pxde-value-demo'}{value}, '0', 'numeric zero preserved');
+is($external_doc->{'pxde-value-label'}{value}, '&lt;sunny&gt;&amp;', 'external strings escaped');
+is($widgets->update($external, \@sample, {}, $external_data), 0, 'unchanged external data skips update');
+$external_data->{weather}{conditions} = [];
+is($widgets->update($external, \@sample, {}, $external_data), 1, 'structured value replaced with placeholder');
+is($external_doc->{'pxde-value-label'}{value}, '--', 'arrays are not rendered as text');
+$external_doc->{'pxde-value-demo'}{attributes}{'data-source'} = 'weather;command';
+ok(!eval { $widgets->bind($external_doc, ['pxde-value-demo']); 1 }, 'invalid source rejected');
 done_testing;
