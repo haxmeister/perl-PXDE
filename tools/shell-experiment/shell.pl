@@ -3,6 +3,7 @@ use v5.36;
 use FindBin qw($Bin);
 use lib "$Bin/lib";
 use PXDE::Experiment::Theme;
+use PXDE::Experiment::Layout;
 use File::Spec;
 use Getopt::Long qw(GetOptions);
 use JSON::PP qw(decode_json);
@@ -37,39 +38,42 @@ sub read_file ($path) {
     return $data;
 }
 my $theme_source = PXDE::Experiment::Theme->new($theme);
-my $config = decode_json(read_file("$theme/shell.json"));
-die "Expected a surfaces array\n" unless ref($config) eq 'HASH'
-    && ref($config->{surfaces}) eq 'ARRAY' && @{$config->{surfaces}};
-die "Unknown shell option\n" if grep { $_ ne 'surfaces' } keys %$config;
-my (%seen, @surfaces);
-for my $s (@{$config->{surfaces}}) {
-    die "Invalid surface\n" unless ref($s) eq 'HASH';
-    die "Unknown surface option\n" if grep {
-        !/\A(?:name|type|document|width|height|x|y|edge|reserve|visible)\z/
-    } keys %$s;
-    my %p = (width => 600, height => 400, x => 40, y => 40,
-        edge => 'bottom', reserve => 0, visible => 1, %$s);
-    die "Invalid or duplicate surface name\n" unless ($p{name}//'') =~ /\A[a-z][a-z0-9_-]*\z/
-        && !$seen{$p{name}}++;
-    die "Invalid surface type\n" unless ($p{type}//'') =~ /\A(?:desktop|dock|popup)\z/;
-    die "Invalid document name\n" unless ($p{document}//'') =~ /\A[A-Za-z0-9_-][A-Za-z0-9_.-]*\.rml\z/;
-    for my $k (qw(width height)) {
-        die "Invalid $k\n" unless defined $p{$k} && $p{$k} =~ /\A[1-9][0-9]*\z/ && $p{$k} <= 16384;
+sub read_layout () {
+    my $config = decode_json(read_file("$theme/shell.json"));
+    die "Expected a surfaces array\n" unless ref($config) eq 'HASH'
+        && ref($config->{surfaces}) eq 'ARRAY' && @{$config->{surfaces}};
+    die "Unknown shell option\n" if grep { $_ ne 'surfaces' } keys %$config;
+    my (%seen, @surfaces);
+    for my $s (@{$config->{surfaces}}) {
+        die "Invalid surface\n" unless ref($s) eq 'HASH';
+        die "Unknown surface option\n" if grep {
+            !/\A(?:name|type|document|width|height|x|y|edge|reserve|visible)\z/
+        } keys %$s;
+        my %p = (width => 600, height => 400, x => 40, y => 40,
+            edge => 'bottom', reserve => 0, visible => 1, %$s);
+        die "Invalid or duplicate surface name\n" unless ($p{name}//'') =~ /\A[a-z][a-z0-9_-]*\z/
+            && !$seen{$p{name}}++;
+        die "Invalid surface type\n" unless ($p{type}//'') =~ /\A(?:desktop|dock|popup)\z/;
+        die "Invalid document name\n" unless ($p{document}//'') =~ /\A[A-Za-z0-9_-][A-Za-z0-9_.-]*\.rml\z/;
+        for my $k (qw(width height)) {
+            die "Invalid $k\n" unless defined $p{$k} && $p{$k} =~ /\A[1-9][0-9]*\z/ && $p{$k} <= 16384;
+        }
+        for my $k (qw(x y)) {
+            die "Invalid $k\n" unless defined $p{$k} && $p{$k} =~ /\A-?[0-9]+\z/ && abs($p{$k}) <= 32768;
+        }
+        die "Invalid dock edge\n" unless $p{edge} =~ /\A(?:top|bottom)\z/;
+        for my $k (qw(reserve visible)) {
+            die "Invalid $k (use 0 or 1)\n" unless defined $p{$k} && $p{$k} =~ /\A[01]\z/;
+        }
+        $p{path} = "$theme/$p{document}";
+        $theme_source->source($p{document});
+        push @surfaces, \%p;
     }
-    for my $k (qw(x y)) {
-        die "Invalid $k\n" unless defined $p{$k} && $p{$k} =~ /\A-?[0-9]+\z/ && abs($p{$k}) <= 32768;
-    }
-    die "Invalid dock edge\n" unless $p{edge} =~ /\A(?:top|bottom)\z/;
-    for my $k (qw(reserve visible)) {
-        die "Invalid $k (use 0 or 1)\n" unless defined $p{$k} && $p{$k} =~ /\A[01]\z/;
-    }
-    $p{path} = "$theme/$p{document}";
-    $theme_source->source($p{document});
-    push @surfaces, \%p;
+    die "At most one desktop surface is supported\n" if scalar(grep { $_->{type} eq 'desktop' } @surfaces) > 1;
+    die "At least one surface must be visible\n" unless grep { $_->{visible} } @surfaces;
+    return \@surfaces;
 }
-die "At most one desktop surface is supported\n" if grep_count('desktop') > 1;
-die "At least one surface must be visible\n" unless grep { $_->{visible} } @surfaces;
-sub grep_count ($type) { scalar grep { $_->{type} eq $type } @surfaces }
+my @surfaces = @{read_layout()};
 if ($check) {
     say "Theme OK: $theme (" . scalar(@surfaces) . " surfaces)";
     exit;
@@ -87,7 +91,8 @@ RmlUi->VERSION('0.06');
 my $loop = Linux::Event::Loop->new;
 my ($quit, $signal, $watch, $dx, $dock, $owned, $start);
 my (@live, @pending);
-my ($inotify, $reload_at);
+my ($inotify, $reload_at, $layout_pending, $documents_pending);
+my ($layout_ok, $layout_failed) = (0, 0);
 my ($reload_ok, $reload_failed) = (0, 0);
 my ($pumps, $frames, $event_count, $empty_pumps, $fd_ready) = (0, 0, 0, 0, 0);
 my ($cpu_start, $elapsed, $cpu_used, $memory);
@@ -163,6 +168,82 @@ sub reload_documents () {
     warn "Theme reloaded (" . scalar(@candidate) . " documents)\n";
     return;
 }
+# Only strut properties may change on an already mapped dock.
+# Initial EWMH hints are left to PXDE::Panel::X11.
+sub set_struts ($x, $id, $geometry, $reserve) {
+    my $cardinal = $x->intern_atom('CARDINAL');
+    for my $spec (['_NET_WM_STRUT_PARTIAL', 12], ['_NET_WM_STRUT', 4]) {
+        my ($name, $count) = @$spec;
+        my $atom = $x->intern_atom($name);
+        if ($reserve) {
+            $x->change_property($id, $atom, $cardinal, 32,
+                pack('L*', @{$geometry->{strut}}[0..$count-1]));
+        } else {
+            $x->delete_property($id, $atom);
+        }
+    }
+}
+sub reload_layout () {
+    my ($x, @applied, $plan);
+    my $ok = eval {
+        $plan = PXDE::Experiment::Layout->plan(\@live, read_layout(), $desktop);
+        if (grep { $_->{dock} } @$plan) {
+            require PXDE::XCB;
+            require PXDE::Panel::Geometry;
+            $x = PXDE::XCB->new;
+            my $root = $x->screen->{root};
+            my $screen = $x->get_geometry($root);
+            for my $c (grep { $_->{dock} } @$plan) {
+                my $native = $c->{old}{win}->native_handle;
+                die "Invalid dock window\n" unless $native->{platform} eq 'x11' && $native->{window}
+                    && $x->get_geometry($native->{window})->{root} == $root;
+                $c->{id} = $native->{window};
+                for my $which (qw(old new)) {
+                    my $p = $c->{$which};
+                    $c->{"geometry_$which"} = PXDE::Panel::Geometry->calculate(
+                        width => $screen->{width}, screen_height => $screen->{height},
+                        height => $p->{height}, edge => $p->{edge});
+                }
+            }
+        }
+        # No native changes before every requested geometry is validated.
+        for my $c (@$plan) {
+            my $win = $c->{old}{win};
+            my $new = $c->{dock} ? $c->{geometry_new} : $c->{new};
+            $c->{previous_size} = [$win->size];
+            $c->{previous_position} = [$win->position];
+            push @applied, $c;
+            $win->set_size(@$new{qw(width height)}) if $c->{size} || $c->{dock};
+            $win->set_position(@$new{qw(x y)}) if $c->{position} || $c->{dock};
+            set_struts($x, $c->{id}, $new, $c->{new}{reserve}) if $c->{dock};
+        }
+        1;
+    };
+    if (!$ok) {
+        my $error = $@;
+        for my $c (reverse @applied) {
+            my $win = $c->{old}{win};
+            eval {
+                $win->set_size(@{$c->{previous_size}}) if $c->{size} || $c->{dock};
+                $win->set_position(@{$c->{previous_position}}) if $c->{position} || $c->{dock};
+                set_struts($x, $c->{id}, $c->{geometry_old}, $c->{old}{reserve}) if $c->{dock};
+                1;
+            } or warn "Geometry rollback failed: $@";
+            $c->{old}{dirty} = 1;
+        }
+        ++$layout_failed;
+        warn "Layout reload failed: $error";
+    } else {
+        for my $c (@$plan) {
+            my $s = $c->{old};
+            @$s{qw(width height x y edge reserve)} = @{$c->{new}}{qw(width height x y edge reserve)};
+            $s->{dirty} = 1;
+        }
+        ++$layout_ok;
+        warn "Layout reloaded (" . scalar(@$plan) . " surfaces changed)\n";
+    }
+    $x->close if $x;
+}
 my $ok = eval {
     $signal = Linux::Event::Kernel::Signal->new(loop => $loop,
         signals => [SIGINT, SIGTERM], on_signal => sub { $quit = 1 });
@@ -215,12 +296,14 @@ my $ok = eval {
     }
     if ($watch_theme) {
         $inotify = Linux::Event::Kernel::Inotify->new(loop => $loop,
-            on_overflow => sub { $reload_at = now() + 0.15 });
+            on_overflow => sub { $layout_pending = $documents_pending = 1; $reload_at = now() + 0.15 });
         my $changed = sub ($event) {
             my $name = $event->name // '';
             if ($name eq 'shell.json') {
-                warn "Surface layout changed; restart to apply shell.json\n";
+                $layout_pending = 1;
+                $reload_at = now() + 0.15;
             } elsif ($name =~ /\A[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:rml|rcss)\z/) {
+                $documents_pending = 1;
                 $reload_at = now() + 0.15;
             }
         };
@@ -249,7 +332,8 @@ my $ok = eval {
         }
         if (defined $reload_at && now() >= $reload_at) {
             undef $reload_at;
-            reload_documents();
+            if ($layout_pending) { $layout_pending = 0; reload_layout() }
+            if ($documents_pending) { $documents_pending = 0; reload_documents() }
         }
         my $clock = POSIX::strftime('%H:%M:%S', localtime);
         if ($clock ne $last_clock) {
@@ -306,6 +390,7 @@ if (defined $start) {
             (($memory->{Private_Clean}//0)+($memory->{Private_Dirty}//0))/1024;
     } else { say 'Shell memory: unavailable' }
     say "Theme reloads: $reload_ok successful, $reload_failed failed";
+    say "Layout reloads: $layout_ok successful, $layout_failed failed";
     say "Redraw mode: " . ($clock_only ? "clock/explicit changes only (diagnostic)" : "normal");
     say "$_->{name}: $_->{frames} frames (dirty $_->{dirty_frames}, event-only $_->{event_frames}, toggles $_->{toggles})" for @live;
 }
