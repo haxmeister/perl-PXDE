@@ -251,7 +251,7 @@ the shell process.
     prove -v tools/shell-experiment/providers.t
 
 The manager test needs Linux::Event 0.122. It skips when that module is
-not installed. The manager is not connected to the graphical shell yet.
+not installed. The manager can also be enabled in the graphical shell as described below.
 
 The manager starts trusted commands using argument arrays, not shell
 command strings. It samples each provider once per interval, measured
@@ -267,3 +267,45 @@ and does not contain subprocesses or enforce CPU or memory limits.
 The manager currently supports at most 16 scheduled providers.
 It does not yet support persistent workers, removal, or automatic
 execution from theme files. Visual themes must not authorize code.
+
+
+### Display external data in the shell
+
+From the repository root, add the following inside the body of an RML
+document in your personal theme:
+
+    <div>Temperature: <span id="pxde-value-temp"
+         data-source="weather.temperature"></span></div>
+    <div>Conditions: <span id="pxde-value-conditions"
+         data-source="weather.conditions"></span></div>
+
+Start the shell with a trusted provider configuration:
+
+    perl tools/shell-experiment/shell.pl --theme "$HOME/pxde-live-theme" \
+        --providers tools/shell-experiment/providers/example.json
+
+The example provider sleeps for five seconds and then prints mock weather
+data. The interface displays -- until it receives data. It then displays
+72 and Sunny. The provider repeats 15 seconds after each completed run.
+Try opening the launcher, moving windows, or editing the theme while
+the provider is sleeping.
+
+The provider file is a JSON array of named commands, with an interval
+and timeout in seconds. Review it before passing it to --providers.
+Relative command paths are relative to the shell's working directory,
+not to the theme or provider configuration file. The example assumes
+you start in the repository root. A theme cannot start a provider.
+The --check option still checks the theme only.
+
+The shell updates shared data once per second and decodes a provider
+result only when its revision changes. All surfaces can read the same
+result. A value element accepts only a top-level scalar field (or JSON
+boolean); missing, structured or oversized values display --. Data
+is escaped before being displayed as text, never interpreted as markup.
+A failed provider run leaves the previous data in place. The provider
+configuration is read at startup, not reloaded with the theme.
+
+This ID/data-source convention is a temporary adapter, not a permanent
+widget API. Persistent providers, actions, richer bindings, demand-based
+start/stop, stale-data indicators and subprocess containment are not
+implemented in this experiment.
