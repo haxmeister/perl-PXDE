@@ -4,6 +4,7 @@ use FindBin qw($Bin);
 use lib "$Bin/lib";
 use PXDE::Experiment::Theme;
 use PXDE::Experiment::Layout;
+use PXDE::Experiment::Widgets;
 use File::Temp qw(tempdir);
 use JSON::PP qw(encode_json);
 my $script = "$Bin/shell.pl";
@@ -86,4 +87,36 @@ ok(!eval { $layout->topology([$root], [$renamed_root], 1); 1 }, 'real desktop re
 $topology = $layout->topology([$base], [$extra]);
 is_deeply($topology->{add}, [$extra], 'replacement staged before removal');
 is_deeply($topology->{remove}, [$base], 'replacement removes old surface after staging');
+{
+    package TestWidget;
+    sub get_attribute ($self, $name) { $self->{format} }
+    sub set_inner_rml ($self, $rml) { $self->{value} = $rml; ++$self->{updates} }
+    package TestWidgetDoc;
+    sub get_element_by_id ($self, $id) { $self->{$id} }
+}
+my $widgets = 'PXDE::Experiment::Widgets';
+my $ids = $widgets->ids('<rml><body><div id="clock"/><span id="pxde-clock-short"/><div id="pxde-date"/><!-- <div id="pxde-date-hidden"/> --></body></rml>');
+is_deeply($ids, ['clock','pxde-clock-short','pxde-date'], 'discover reusable widgets and legacy clock');
+ok(!eval { $widgets->ids('<div id="clock"/><div id="clock"/>'); 1 }, 'duplicate widget IDs rejected');
+my $doc = bless {
+    clock => bless({}, 'TestWidget'),
+    'pxde-clock-short' => bless({format=>'%H:%M'}, 'TestWidget'),
+    'pxde-date' => bless({}, 'TestWidget'),
+}, 'TestWidgetDoc';
+my $bindings = $widgets->bind($doc, $ids);
+my @sample = (5, 4, 3, 13, 11, 126, 0, 346, 0);
+is($widgets->update($bindings, \@sample), 3, 'initial values written');
+is($doc->{clock}{value}, '03:04:05', 'legacy clock format');
+is($doc->{'pxde-clock-short'}{value}, '03:04', 'custom format');
+is($doc->{'pxde-date'}{value}, '2026-12-13', 'default date format');
+is($widgets->update($bindings, \@sample), 0, 'unchanged values do not redraw');
+++$sample[0];
+is($widgets->update($bindings, \@sample), 1, 'only second clock changes');
+$doc->{'pxde-clock-short'}{format} = '<&> %% %H';
+$bindings = $widgets->bind($doc, ['pxde-clock-short']);
+$widgets->update($bindings, \@sample);
+is($doc->{'pxde-clock-short'}{value}, '&lt;&amp;&gt; % 03', 'format output is escaped');
+$doc->{'pxde-clock-short'}{format} = '%n';
+ok(!eval { $widgets->bind($doc, ['pxde-clock-short']); 1 }, 'unsupported format rejected');
+ok(!eval { $widgets->bind($doc, ['pxde-date-missing']); 1 }, 'missing widget rejected');
 done_testing;
