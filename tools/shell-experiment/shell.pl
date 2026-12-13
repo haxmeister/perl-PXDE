@@ -5,6 +5,7 @@ use lib "$Bin/lib";
 use PXDE::Experiment::Theme;
 use PXDE::Experiment::Layout;
 use PXDE::Experiment::Widgets;
+use PXDE::Experiment::System;
 use File::Spec;
 use Getopt::Long qw(GetOptions);
 use JSON::PP qw(decode_json);
@@ -93,6 +94,8 @@ RmlUi->VERSION('0.06');
 my $loop = Linux::Event::Loop->new;
 my ($quit, $signal, $watch, $dx, $dock, $owned, $start);
 my (@live, @pending);
+my $system_provider = PXDE::Experiment::System->new;
+my $system_snapshot = {};
 my $window_serial = 0;
 my ($inotify, $reload_at, $layout_pending, $documents_pending);
 my ($layout_ok, $layout_failed, $topology_committing) = (0, 0, 0);
@@ -145,7 +148,7 @@ sub reload_documents () {
             $entry->{bound} = {};
             bind_doc($doc, \@live, $entry->{bound});
             $entry->{widgets} = PXDE::Experiment::Widgets->bind($doc, $ids);
-            PXDE::Experiment::Widgets->update($entry->{widgets}, [localtime]);
+            PXDE::Experiment::Widgets->update($entry->{widgets}, [localtime], $system_snapshot);
         }
         for my $c (@candidate) {
             $c->{doc}->show;
@@ -256,7 +259,7 @@ sub apply_topology ($plan) {
             my $s = create_surface($p, $desktop_x, $panel_x);
             push @added, $s;
             bind_doc($s->{doc}, \@future, $s->{bound});
-            PXDE::Experiment::Widgets->update($s->{widgets}, [localtime]);
+            PXDE::Experiment::Widgets->update($s->{widgets}, [localtime], $system_snapshot);
             $s->{doc}->show;
             $s->{ctx}->update or die "New surface update failed\n";
         }
@@ -436,8 +439,13 @@ my $ok = eval {
         my $second = time;
         if (!defined $last_second || $second != $last_second) {
             my $snapshot = [localtime($second)];
+            my %wanted;
             for my $s (@live) {
-                $s->{dirty} = 1 if PXDE::Experiment::Widgets->update($s->{widgets}, $snapshot);
+                $wanted{$_->{kind}} = 1 for grep { $_->{kind} } @{$s->{widgets}};
+            }
+            $system_snapshot = $system_provider->sample(\%wanted);
+            for my $s (@live) {
+                $s->{dirty} = 1 if PXDE::Experiment::Widgets->update($s->{widgets}, $snapshot, $system_snapshot);
             }
             $last_second = $second;
         }
