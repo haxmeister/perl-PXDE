@@ -238,3 +238,32 @@ promptly in this mode; do not use it as a normal desktop. The report
 separates dirty frames from event-only frames and counts surface toggles.
 CPU and frame differences help isolate unnecessary rendering without
 changing the normal shell behavior.
+
+
+## External provider experiment
+
+A provider is a normal program that prints one JSON object to stdout
+and exits successfully. It may use blocking I/O. It does not run inside
+the shell process.
+
+    perl tools/shell-experiment/provider-probe.pl
+    perl tools/shell-experiment/provider-probe.pl --timeout 2
+    prove -v tools/shell-experiment/providers.t
+
+The manager test needs Linux::Event 0.122. It skips when that module is
+not installed. The manager is not connected to the graphical shell yet.
+
+The manager starts trusted commands using argument arrays, not shell
+command strings. It samples each provider once per interval, measured
+from the end of its last run. Runs of one provider never overlap.
+It accepts at most 64 KiB of JSON per run and only publishes data
+after a successful exit. Failed updates keep the last good data.
+A revision number changes only when the JSON data changes.
+
+The caller drives tick() from its existing loop and calls stop()
+on shutdown, then continues driving the loop until busy() is false.
+Timeouts use pidfd SIGKILL on the direct child. This is not a sandbox
+and does not contain subprocesses or enforce CPU or memory limits.
+The manager currently supports at most 16 scheduled providers.
+It does not yet support persistent workers, removal, or automatic
+execution from theme files. Visual themes must not authorize code.
