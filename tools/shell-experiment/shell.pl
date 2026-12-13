@@ -107,7 +107,7 @@ if (defined $provider_config) {
     die "Expected a provider configuration array\n" unless ref($config) eq 'ARRAY';
     for my $entry (@$config) {
         die "Invalid provider entry\n" unless ref($entry) eq 'HASH';
-        die "Unknown provider option\n" if grep { !/\A(?:name|command|interval|timeout)\z/ } keys %$entry;
+        die "Unknown provider option\n" if grep { !/\A(?:name|command|interval|timeout|mode|restart_delay)\z/ } keys %$entry;
         $provider_manager->add(%$entry);
         $provider_revision{$entry->{name}} = 0;
     }
