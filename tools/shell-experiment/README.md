@@ -54,10 +54,33 @@ edge; the preview uses the given pixel sizes and positions. Use 0 or 1
 for visible and reserve. Reserve space applies only to a real dock.
 A surface name must be unique; a document is a local .rml filename.
 
-The optional element ID clock shows the time. A button with the ID
+Clock and date widgets can be placed anywhere in your RML. A button with the ID
 toggle-NAME shows or hides the surface with that name. A button with the
 ID quit-shell stops the test. The theme cannot run Perl through these
 bindings.
+
+## Clock and date widgets
+
+Add these elements to any surface's RML body:
+
+    <div id="pxde-clock">--:--:--</div>
+    <span id="pxde-clock-short" data-format="%H:%M">--:--</span>
+    <div id="pxde-date" data-format="%A, %B %d">Date</div>
+
+Use pxde-clock or pxde-date as the ID, or add a suffix starting with
+a dash. Each ID must be unique in its document. The old clock ID still
+works. Style the elements with RCSS as you would any other element.
+Widgets replace their own text, so do not put other controls inside them.
+
+The optional data-format controls the displayed time or date. Use
+%H for 24-hour time, %I for 12-hour time, %M for minutes, %S for seconds,
+%p for AM or PM, %Y for year, %m for month number, %d for day,
+%a or %A for weekday, %b or %B for month name, and %% for a percent sign.
+
+All windows share one time sample each second. A widget updates only
+when its displayed text changes. A date-only surface does not need to
+redraw every second just for its date. Other events can still cause
+redraws. Live reload binds the new widgets automatically.
 
 ## Edit a running theme
 
