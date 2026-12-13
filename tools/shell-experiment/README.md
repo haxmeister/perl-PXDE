@@ -92,3 +92,19 @@ It does not yet schedule RCSS animations or support live theme reload.
 The launcher is a placeholder; task lists, app launching, and session
 actions are not connected yet. This is a test of the layout and runtime,
 not a fair performance comparison with a fully working PXDE session.
+
+## Diagnose extra redraws
+
+If the idle frame rate is unexpectedly high, compare two timed runs
+with the same display size and polling interval:
+
+    sh tools/shell-experiment/nested.sh 101 1280x800 --seconds 30
+    sh tools/shell-experiment/nested.sh 101 1280x800 --seconds 30 --clock-only
+
+Do not interact with either run. The diagnostic still pumps SDL events
+but skips redraws caused only by those events. Clock and explicit
+changes still draw. Input, exposure and hover changes may not be drawn
+promptly in this mode; do not use it as a normal desktop. The report
+separates dirty frames from event-only frames and counts surface toggles.
+CPU and frame differences help isolate unnecessary rendering without
+changing the normal shell behavior.
