@@ -91,8 +91,9 @@ RmlUi->VERSION('0.06');
 my $loop = Linux::Event::Loop->new;
 my ($quit, $signal, $watch, $dx, $dock, $owned, $start);
 my (@live, @pending);
+my $window_serial = 0;
 my ($inotify, $reload_at, $layout_pending, $documents_pending);
-my ($layout_ok, $layout_failed) = (0, 0);
+my ($layout_ok, $layout_failed, $topology_committing) = (0, 0, 0);
 my ($reload_ok, $reload_failed) = (0, 0);
 my ($pumps, $frames, $event_count, $empty_pumps, $fd_ready) = (0, 0, 0, 0, 0);
 my ($cpu_start, $elapsed, $cpu_used, $memory);
@@ -116,15 +117,18 @@ sub load_doc ($s) {
         or die "Cannot load $s->{document}\n";
     return $doc;
 }
-sub bind_doc ($doc) {
-    for my $target (@live) {
+sub bind_doc ($doc, $targets, $bound) {
+    for my $target (@$targets) {
         my $name = $target->{name};
+        next if $bound->{$name};
         if (my $button = $doc->get_element_by_id("toggle-$name")) {
             $button->add_event_listener(click => sub { push @pending, $name });
+            $bound->{$name} = 1;
         }
     }
-    if (my $button = $doc->get_element_by_id('quit-shell')) {
+    if (!$bound->{':quit'} && (my $button = $doc->get_element_by_id('quit-shell'))) {
         $button->add_event_listener(click => sub { $quit = 1 });
+        $bound->{':quit'} = 1;
     }
     return $doc->get_element_by_id('clock');
 }
@@ -136,7 +140,8 @@ sub reload_documents () {
             my $doc = load_doc($s);
             my $entry = { surface => $s, doc => $doc };
             push @candidate, $entry;
-            $entry->{clock} = bind_doc($doc);
+            $entry->{bound} = {};
+            $entry->{clock} = bind_doc($doc, \@live, $entry->{bound});
             $entry->{clock}->set_inner_rml(POSIX::strftime('%H:%M:%S', localtime))
                 if $entry->{clock};
         }
@@ -162,6 +167,7 @@ sub reload_documents () {
         $s->{doc}->close;
         $s->{doc} = $c->{doc};
         $s->{clock} = $c->{clock};
+        $s->{bound} = $c->{bound};
         $s->{dirty} = 1;
     }
     ++$reload_ok;
@@ -183,10 +189,127 @@ sub set_struts ($x, $id, $geometry, $reserve) {
         }
     }
 }
+sub create_surface ($p, $dx, $dock) {
+    my ($ctx, $win, $surface);
+    my $already_owned = $owned;
+    my $ok = eval {
+        my %opt = (title => "PXDE experiment: $p->{name}", hidden => 1,
+            borderless => $desktop ? 1 : 0, resizable => $desktop ? 0 : 1,
+            map { $_ => $p->{$_} } qw(width height x y));
+        my $g;
+        if ($desktop && $p->{type} eq 'desktop') {
+            $g = $dx->geometry;
+            @opt{qw(width height x y)} = ($g->{width}, $g->{height}, 0, 0);
+        } elsif ($desktop && $p->{type} eq 'dock') {
+            $g = $dock->geometry(edge => $p->{edge}, height => $p->{height});
+            @opt{qw(width height x y)} = @{$g}{qw(width height x y)};
+        }
+        $ctx = $owned ? RmlUi::create_window('pxde-surface-' . ++$window_serial, %opt) : RmlUi::open_window(%opt);
+        $owned = 1;
+        $win = $ctx->window;
+        if ($desktop) {
+            my $native = $win->native_handle;
+            die "No X11 window ID\n" unless $native->{platform} eq 'x11' && $native->{window};
+            my $id = $native->{window};
+            if ($p->{type} eq 'desktop') { $dx->configure($id) }
+            elsif ($p->{type} eq 'dock') { $dock->configure_dock($id, $g, $p->{reserve}) }
+            else { $dock->configure_launcher($id) }
+        }
+        my $doc = load_doc({ %$p, ctx => $ctx });
+        $surface = { %$p, ctx => $ctx, win => $win, doc => $doc, dirty => 1,
+            frames => 0, dirty_frames => 0, event_frames => 0, toggles => 0, bound => {} };
+    
+        1;
+    };
+    unless ($ok) {
+        my $error = $@;
+        if ($already_owned && $ctx) {
+            eval { $ctx->window->close; 1 } or warn "Failed surface cleanup: $@";
+        }
+        die $error;
+    }
+    return $surface;
+}
+sub refresh_event_watch () {
+    if ($watch) { $watch->cancel; undef $watch }
+    if (RmlUi->can('event_fd')) {
+        my $fd = RmlUi::event_fd();
+        $watch = $loop->watch(fd => $fd, read => sub { ++$fd_ready }) if defined $fd;
+    }
+}
+sub apply_topology ($plan) {
+    my (@added, $desktop_x, $panel_x);
+    my @future = (@{$plan->{keep}}, @{$plan->{add}});
+    die "Keep at least one visible surface\n"
+        unless (grep { $_->{win}->is_visible } @{$plan->{keep}})
+            || (grep { $_->{visible} } @{$plan->{add}});
+    my $ok = eval {
+        if ($desktop && @{$plan->{add}}) {
+            $desktop_x = PXDE::Desktop::X11->new;
+            $desktop_x->assert_no_desktop if grep { $_->{type} eq 'desktop' } @{$plan->{add}};
+            $panel_x = PXDE::Panel::X11->new;
+        }
+        for my $p (@{$plan->{add}}) {
+            my $s = create_surface($p, $desktop_x, $panel_x);
+            push @added, $s;
+            $s->{clock} = bind_doc($s->{doc}, \@future, $s->{bound});
+            $s->{clock}->set_inner_rml(POSIX::strftime('%H:%M:%S', localtime)) if $s->{clock};
+            $s->{doc}->show;
+            $s->{ctx}->update or die "New surface update failed\n";
+        }
+        # Bind new target names in surviving documents without duplicating listeners.
+        for my $s (@{$plan->{keep}}) {
+            bind_doc($s->{doc}, \@future, $s->{bound});
+        }
+        $_->{win}->show for grep { $_->{visible} } @added;
+        1;
+    };
+    my $error = $@;
+    eval { $panel_x->close if $panel_x; 1 } or warn $@;
+    eval { $desktop_x->close if $desktop_x; 1 } or warn $@;
+    unless ($ok) {
+        for my $s (reverse @added) {
+            eval { $s->{win}->close; 1 } or warn "New window cleanup failed: $@";
+        }
+        die $error;
+    }
+    # Keep at least one live native window throughout the change.
+    # The fd is borrowed from SDL, and the primary window can change.
+    $topology_committing = 1;
+    if ($watch) { $watch->cancel; undef $watch }
+    for my $s (@{$plan->{remove}}) {
+        # A failure here is fatal: a destroyed native window cannot be rolled back.
+        $s->{win}->close;
+    }
+    @live = (@{$plan->{keep}}, @added);
+    refresh_event_watch();
+    $topology_committing = 0;
+    warn "Surfaces reloaded (added " . scalar(@added) . ", removed "
+        . scalar(@{$plan->{remove}}) . ")\n";
+}
 sub reload_layout () {
+    my $next;
+    my $topology;
+    my $valid = eval {
+        $next = read_layout();
+        $topology = PXDE::Experiment::Layout->topology(\@live, $next, $desktop);
+        1;
+    };
+    unless ($valid) { ++$layout_failed; warn "Layout reload failed: $@"; return }
+    if ($topology) {
+        my $ok = eval { apply_topology($topology); 1 };
+        unless ($ok) {
+            die $@ if $topology_committing;
+            ++$layout_failed;
+            warn "Surface reload failed (kept previous windows): $@";
+            return;
+        }
+        ++$layout_ok;
+        return;
+    }
     my ($x, @applied, $plan);
     my $ok = eval {
-        $plan = PXDE::Experiment::Layout->plan(\@live, read_layout(), $desktop);
+        $plan = PXDE::Experiment::Layout->plan(\@live, $next, $desktop);
         if (grep { $_->{dock} } @$plan) {
             require PXDE::XCB;
             require PXDE::Panel::Geometry;
@@ -255,45 +378,16 @@ my $ok = eval {
         $dock = PXDE::Panel::X11->new;
     }
     die "RmlUi is already initialized\n" if RmlUi::is_initialized();
-    for my $p (@surfaces) {
-        my %opt = (title => "PXDE experiment: $p->{name}", hidden => 1,
-            borderless => $desktop ? 1 : 0, resizable => $desktop ? 0 : 1,
-            map { $_ => $p->{$_} } qw(width height x y));
-        my $g;
-        if ($desktop && $p->{type} eq 'desktop') {
-            $g = $dx->geometry;
-            @opt{qw(width height x y)} = ($g->{width}, $g->{height}, 0, 0);
-        } elsif ($desktop && $p->{type} eq 'dock') {
-            $g = $dock->geometry(edge => $p->{edge}, height => $p->{height});
-            @opt{qw(width height x y)} = @{$g}{qw(width height x y)};
-        }
-        my $ctx = $owned ? RmlUi::create_window($p->{name}, %opt) : RmlUi::open_window(%opt);
-        $owned = 1;
-        my $win = $ctx->window;
-        if ($desktop) {
-            my $native = $win->native_handle;
-            die "No X11 window ID\n" unless $native->{platform} eq 'x11' && $native->{window};
-            my $id = $native->{window};
-            if ($p->{type} eq 'desktop') { $dx->configure($id) }
-            elsif ($p->{type} eq 'dock') { $dock->configure_dock($id, $g, $p->{reserve}) }
-            else { $dock->configure_launcher($id) }
-        }
-        my $doc = load_doc({ %$p, ctx => $ctx });
-        push @live, { %$p, ctx => $ctx, win => $win, doc => $doc, dirty => 1,
-            frames => 0, dirty_frames => 0, event_frames => 0, toggles => 0 };
-    }
+    push @live, create_surface($_, $dx, $dock) for @surfaces;
     for my $s (@live) {
         my $doc = $s->{doc};
-        $s->{clock} = bind_doc($doc);
+        $s->{clock} = bind_doc($doc, \@live, $s->{bound});
         $doc->show;
         $s->{win}->show if $s->{visible};
     }
     $dock->close if $dock; undef $dock;
     $dx->close if $dx; undef $dx;
-    if (RmlUi->can('event_fd')) {
-        my $fd = RmlUi::event_fd();
-        $watch = $loop->watch(fd => $fd, read => sub { ++$fd_ready }) if defined $fd;
-    }
+    refresh_event_watch();
     if ($watch_theme) {
         $inotify = Linux::Event::Kernel::Inotify->new(loop => $loop,
             on_overflow => sub { $layout_pending = $documents_pending = 1; $reload_at = now() + 0.15 });
@@ -326,6 +420,7 @@ my $ok = eval {
         last if $quit;
         for my $name (splice @pending) {
             my ($s) = grep { $_->{name} eq $name } @live;
+            next unless $s; # A previously bound target may have been removed.
             ++$s->{toggles};
             if ($s->{win}->is_visible) { $s->{win}->hide }
             else { $s->{win}->show; $s->{dirty} = 1 }
