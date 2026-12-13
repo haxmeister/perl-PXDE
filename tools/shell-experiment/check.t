@@ -90,7 +90,9 @@ is_deeply($topology->{add}, [$extra], 'replacement staged before removal');
 is_deeply($topology->{remove}, [$base], 'replacement removes old surface after staging');
 {
     package TestWidget;
-    sub get_attribute ($self, $name) { $self->{format} }
+    sub get_attribute ($self, $name) { $name eq "data-format" ? $self->{format} : $self->{attributes}{$name} }
+    sub set_attribute ($self, $name, $value) { $self->{attributes}{$name} = $value }
+    sub set_property ($self, $name, $value) { $self->{properties}{$name} = $value; ++$self->{updates}; 1 }
     sub set_inner_rml ($self, $rml) { $self->{value} = $rml; ++$self->{updates} }
     package TestWidgetDoc;
     sub get_element_by_id ($self, $id) { $self->{$id} }
@@ -142,4 +144,23 @@ is($sysdoc->{'pxde-memory'}{value}, '25%', 'memory percent displayed');
 is($widgets->update($sysbindings, \@sample, {cpu=>12.3,memory=>25}), 0, 'same displayed system values do not redraw');
 is($widgets->update($sysbindings, \@sample, {}), 2, 'unavailable values update widgets');
 is($sysdoc->{'pxde-cpu'}{value}, '--', 'unavailable CPU shown as placeholder');
+my $meterdoc = bless {
+    'pxde-cpu-meter' => bless({attributes=>{'data-display'=>'bar'}}, 'TestWidget'),
+    'pxde-memory-meter' => bless({attributes=>{'data-display'=>'vertical-bar','data-precision'=>1}}, 'TestWidget'),
+}, 'TestWidgetDoc';
+my $meterids = $widgets->ids('<div id="pxde-cpu-meter"/><div id="pxde-memory-meter"/>');
+my $meterbindings = $widgets->bind($meterdoc, $meterids);
+is($widgets->update($meterbindings, \@sample, {cpu=>37.2,memory=>64.3}), 2, 'both meter dimensions updated');
+is($meterdoc->{'pxde-cpu-meter'}{properties}{width}, '37%', 'horizontal width');
+is($meterdoc->{'pxde-memory-meter'}{properties}{height}, '64.3%', 'vertical height with precision');
+is($meterdoc->{'pxde-cpu-meter'}{attributes}{'data-available'}, '1', 'available meter marked');
+is($widgets->update($meterbindings, \@sample, {cpu=>37.4,memory=>64.3}), 0, 'unchanged meter dimensions skip update');
+is($widgets->update($meterbindings, \@sample, {cpu=>0,memory=>100}), 2, 'meter endpoints update');
+is($meterdoc->{'pxde-cpu-meter'}{properties}{width}, '0%', 'zero percent width');
+is($meterdoc->{'pxde-memory-meter'}{properties}{height}, '100.0%', 'full height');
+is($widgets->update($meterbindings, \@sample, {}), 2, 'missing metric clears meter');
+is($meterdoc->{'pxde-memory-meter'}{properties}{height}, '0%', 'missing data clears height');
+is($meterdoc->{'pxde-cpu-meter'}{attributes}{'data-available'}, '0', 'unavailable distinct from zero');
+$meterdoc->{'pxde-cpu-meter'}{attributes}{'data-display'} = 'unknown';
+ok(!eval { $widgets->bind($meterdoc, ['pxde-cpu-meter']); 1 }, 'invalid meter display rejected');
 done_testing;
