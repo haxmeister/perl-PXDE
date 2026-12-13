@@ -34,4 +34,20 @@ sub plan ($class, $current, $next, $desktop = 0) {
     }
     return \@changes;
 }
+# Topology edits are a separate step from geometry edits so a failed
+# window creation cannot leave other surfaces resized.
+sub topology ($class, $current, $next, $desktop = 0) {
+    my %old = map { $_->{name} => $_ } @$current;
+    my %new = map { $_->{name} => $_ } @$next;
+    my @add = grep { !exists $old{$_->{name}} } @$next;
+    my @remove = grep { !exists $new{$_->{name}} } @$current;
+    my @keep = grep { exists $new{$_->{name}} } @$current;
+    return unless @add || @remove;
+    die "Save geometry changes separately from adding or removing surfaces\n"
+        if @{$class->plan(\@keep, [map { $new{$_->{name}} } @keep], $desktop)};
+    die "Remove the old desktop before adding a differently named desktop\n"
+        if $desktop && (grep { $_->{type} eq 'desktop' } @add)
+            && (grep { $_->{type} eq 'desktop' } @remove);
+    return { add => \@add, remove => \@remove, keep => \@keep };
+}
 1;
