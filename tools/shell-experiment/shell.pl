@@ -4,6 +4,7 @@ use FindBin qw($Bin);
 use lib "$Bin/lib";
 use PXDE::Experiment::Theme;
 use PXDE::Experiment::Layout;
+use PXDE::Experiment::Widgets;
 use File::Spec;
 use Getopt::Long qw(GetOptions);
 use JSON::PP qw(decode_json);
@@ -66,7 +67,8 @@ sub read_layout () {
             die "Invalid $k (use 0 or 1)\n" unless defined $p{$k} && $p{$k} =~ /\A[01]\z/;
         }
         $p{path} = "$theme/$p{document}";
-        $theme_source->source($p{document});
+        my ($rml) = $theme_source->source($p{document});
+        PXDE::Experiment::Widgets->ids($rml);
         push @surfaces, \%p;
     }
     die "At most one desktop surface is supported\n" if scalar(grep { $_->{type} eq 'desktop' } @surfaces) > 1;
@@ -115,7 +117,7 @@ sub load_doc ($s) {
     my ($rml, $url) = $theme_source->source($s->{document});
     my $doc = $s->{ctx}->load_document_from_string($rml, $url)
         or die "Cannot load $s->{document}\n";
-    return $doc;
+    return ($doc, PXDE::Experiment::Widgets->ids($rml));
 }
 sub bind_doc ($doc, $targets, $bound) {
     for my $target (@$targets) {
@@ -130,20 +132,20 @@ sub bind_doc ($doc, $targets, $bound) {
         $button->add_event_listener(click => sub { $quit = 1 });
         $bound->{':quit'} = 1;
     }
-    return $doc->get_element_by_id('clock');
+    return;
 }
 sub reload_documents () {
     my @candidate;
     my $ok = eval {
         # Load and bind every candidate before replacing any old document.
         for my $s (@live) {
-            my $doc = load_doc($s);
+            my ($doc, $ids) = load_doc($s);
             my $entry = { surface => $s, doc => $doc };
             push @candidate, $entry;
             $entry->{bound} = {};
-            $entry->{clock} = bind_doc($doc, \@live, $entry->{bound});
-            $entry->{clock}->set_inner_rml(POSIX::strftime('%H:%M:%S', localtime))
-                if $entry->{clock};
+            bind_doc($doc, \@live, $entry->{bound});
+            $entry->{widgets} = PXDE::Experiment::Widgets->bind($doc, $ids);
+            PXDE::Experiment::Widgets->update($entry->{widgets}, [localtime]);
         }
         for my $c (@candidate) {
             $c->{doc}->show;
@@ -166,7 +168,7 @@ sub reload_documents () {
         my $s = $c->{surface};
         $s->{doc}->close;
         $s->{doc} = $c->{doc};
-        $s->{clock} = $c->{clock};
+        $s->{widgets} = $c->{widgets};
         $s->{bound} = $c->{bound};
         $s->{dirty} = 1;
     }
@@ -215,9 +217,10 @@ sub create_surface ($p, $dx, $dock) {
             elsif ($p->{type} eq 'dock') { $dock->configure_dock($id, $g, $p->{reserve}) }
             else { $dock->configure_launcher($id) }
         }
-        my $doc = load_doc({ %$p, ctx => $ctx });
+        my ($doc, $ids) = load_doc({ %$p, ctx => $ctx });
+        my $widgets = PXDE::Experiment::Widgets->bind($doc, $ids);
         $surface = { %$p, ctx => $ctx, win => $win, doc => $doc, dirty => 1,
-            frames => 0, dirty_frames => 0, event_frames => 0, toggles => 0, bound => {} };
+            frames => 0, dirty_frames => 0, event_frames => 0, toggles => 0, bound => {}, widgets => $widgets };
     
         1;
     };
@@ -252,8 +255,8 @@ sub apply_topology ($plan) {
         for my $p (@{$plan->{add}}) {
             my $s = create_surface($p, $desktop_x, $panel_x);
             push @added, $s;
-            $s->{clock} = bind_doc($s->{doc}, \@future, $s->{bound});
-            $s->{clock}->set_inner_rml(POSIX::strftime('%H:%M:%S', localtime)) if $s->{clock};
+            bind_doc($s->{doc}, \@future, $s->{bound});
+            PXDE::Experiment::Widgets->update($s->{widgets}, [localtime]);
             $s->{doc}->show;
             $s->{ctx}->update or die "New surface update failed\n";
         }
@@ -381,7 +384,7 @@ my $ok = eval {
     push @live, create_surface($_, $dx, $dock) for @surfaces;
     for my $s (@live) {
         my $doc = $s->{doc};
-        $s->{clock} = bind_doc($doc, \@live, $s->{bound});
+        bind_doc($doc, \@live, $s->{bound});
         $doc->show;
         $s->{win}->show if $s->{visible};
     }
@@ -406,7 +409,7 @@ my $ok = eval {
     }
     $start = now();
     $cpu_start = cpu_time();
-    my $last_clock = '';
+    my $last_second;
     while (!$quit) {
         my $events = RmlUi::pump_events(256);
         ++$pumps;
@@ -430,14 +433,13 @@ my $ok = eval {
             if ($layout_pending) { $layout_pending = 0; reload_layout() }
             if ($documents_pending) { $documents_pending = 0; reload_documents() }
         }
-        my $clock = POSIX::strftime('%H:%M:%S', localtime);
-        if ($clock ne $last_clock) {
+        my $second = time;
+        if (!defined $last_second || $second != $last_second) {
+            my $snapshot = [localtime($second)];
             for my $s (@live) {
-                next unless $s->{clock};
-                $s->{clock}->set_inner_rml($clock);
-                $s->{dirty} = 1;
+                $s->{dirty} = 1 if PXDE::Experiment::Widgets->update($s->{widgets}, $snapshot);
             }
-            $last_clock = $clock;
+            $last_second = $second;
         }
         for my $s (@live) {
             next unless $s->{win}->is_visible && ($s->{dirty} || ($events && !$clock_only));
