@@ -471,26 +471,38 @@ my $ok = eval {
                 unless $provider_manager->send_action(@$action);
         }
         $provider_manager->tick;
+        # Collect completed provider changes on every loop turn, not just
+        # at the clock tick. Coalesce messages to the latest snapshot.
+        my %changed_providers;
+        for my $name (keys %provider_revision) {
+            my $revision = $provider_manager->revision($name);
+            next if $revision == $provider_revision{$name};
+            my $result = $provider_manager->snapshot($name);
+            $provider_snapshot->{$name} = $result->{data};
+            $provider_revision{$name} = $revision;
+            $changed_providers{$name} = 1;
+        }
         my $second = time;
-        if (!defined $last_second || $second != $last_second) {
-            my $snapshot = [localtime($second)];
+        my $clock_tick = !defined($last_second) || $second != $last_second;
+        if ($clock_tick) {
             my %wanted;
             for my $s (@live) {
                 $wanted{$_->{kind}} = 1 for grep { $_->{kind} } @{$s->{widgets}};
             }
             $system_snapshot = $system_provider->sample(\%wanted);
-            for my $name (sort keys %provider_revision) {
-                my $revision = $provider_manager->revision($name);
-                next if $revision == $provider_revision{$name};
-                my $result = $provider_manager->snapshot($name);
-                $provider_snapshot->{$name} = $result->{data};
-                $provider_revision{$name} = $revision;
-                warn "Provider $name published revision $revision\n";
-            }
-            for my $s (@live) {
-                $s->{dirty} = 1 if PXDE::Experiment::Widgets->update($s->{widgets}, $snapshot, $system_snapshot, $provider_snapshot);
-            }
             $last_second = $second;
+        }
+        if ($clock_tick || %changed_providers) {
+            my $snapshot = [localtime($second)];
+            for my $s (@live) {
+                my $widgets = $clock_tick ? $s->{widgets} : [
+                    grep { $_->{source} && $changed_providers{$_->{source}[0]} }
+                        @{$s->{widgets}}
+                ];
+                next unless @$widgets;
+                $s->{dirty} = 1 if PXDE::Experiment::Widgets->update(
+                    $widgets, $snapshot, $system_snapshot, $provider_snapshot);
+            }
         }
         for my $s (@live) {
             next unless $s->{win}->is_visible && ($s->{dirty} || ($events && !$clock_only));
