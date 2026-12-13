@@ -86,10 +86,25 @@ window geometry requests. Invalid layout changes are rejected before
 applying them; if a native request throws an error, the shell attempts
 to restore the old geometry.
 
-Adding, removing or renaming a surface, changing its type or document,
-and changing its initial visibility still require a restart. Image and
-SVG asset changes are not watched yet. Use --no-watch to turn off live
-reload, for example in a controlled performance test.
+You can add or remove surfaces in shell.json while the shell runs.
+Give each new surface a unique name and a local RML document. The shell
+loads new windows before closing any old ones. Existing windows keep
+their documents and visibility. Keep at least one visible surface.
+
+Save additions and removals separately from changes to existing window
+geometry. Changing the type, document, or initial visibility of an
+existing surface still needs a restart. A new name counts as a new
+surface. In real desktop mode, remove a desktop before adding another
+desktop with a different name, keeping another visible surface.
+
+If a new window fails to load, the shell tries to close only the new
+windows and keep the previous layout. A failure while destroying old
+native windows cannot be rolled back safely; the shell exits in that
+case. Buttons pointing to removed surfaces do nothing until the target
+exists again.
+
+Image and SVG asset changes are not watched yet. Use --no-watch to turn
+off live reload, for example in a controlled performance test.
 
 ## Measure it
 
