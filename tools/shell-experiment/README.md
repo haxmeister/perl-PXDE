@@ -22,7 +22,18 @@ with XFWM4 and no other desktop or panel. This mode also needs
 PXDE::Desktop::X11 from the shared-themes branch and PXDE::Panel::X11
 from the panel-launcher branch on your Perl library path.
 
-    perl tools/shell-experiment/shell.pl --desktop
+    sh tools/shell-experiment/nested.sh 101 1280x800
+
+The helper starts a private Xephyr display, XFWM4 and a test xterm.
+It uses software OpenGL and temporary home and config folders. It does
+not start the normal PXDE service or panel. Move the xterm over the
+desktop, maximize it to test the dock's reserved space, and open and
+hide the test launcher from the panel. Quit closes the test display.
+This is isolation for testing, not a security sandbox.
+
+If the desktop module is not installed yet, set PERL5LIB to the absolute
+source lib folders of PXDE::Desktop and PXDE::Panel. Both must use their
+current development branches. The helper checks that these modules load.
 
 Do not use desktop mode on your normal XFCE display. Screen size changes
 and multiple monitors are not supported in this first test.
@@ -54,11 +65,26 @@ For a 30-second run:
 
     perl tools/shell-experiment/shell.pl --seconds 30
 
-In another terminal use ps to find the shell.pl PID. Read Pss and
-Private_Dirty in /proc/PID/smaps_rollup, and use pidstat if available
-to measure CPU usage. Use the printed frame counts to check that the
-hidden launcher does not render. Compare equivalent visible surfaces,
-same resolution, graphics driver, theme, and duration.
+Or measure in the private display:
+
+    sh tools/shell-experiment/nested.sh 101 1280x800 --seconds 30
+
+The shell reports its CPU time, CPU use as a percentage of one core,
+RSS, PSS, private memory and frame counts. The memory sample is taken
+just before shutdown. CPU time covers the main loop, not startup or
+cleanup. These numbers exclude Xephyr, XFWM4 and other processes.
+The event pump count is not the same as CPU wakeups. The report also
+shows how many SDL events were processed and how often the event fd
+callback ran.
+
+Try a longer fallback interval in another idle run:
+
+    sh tools/shell-experiment/nested.sh 101 1280x800 --seconds 30 --poll-ms 50
+
+The default fallback remains 20 ms. A longer interval may delay input
+that does not wake the SDL event fd. Use the printed frame counts to
+check that the hidden launcher does not render. Compare equivalent
+visible surfaces, same resolution, graphics driver, theme, and duration.
 
 This first test uses a bounded SDL event pump and draws visible surfaces
 on input or clock changes. Input may mark all visible surfaces for redraw.
