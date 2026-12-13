@@ -298,8 +298,10 @@ not to the theme or provider configuration file. The example assumes
 you start in the repository root. A theme cannot start a provider.
 The --check option still checks the theme only.
 
-The shell updates shared data once per second and decodes a provider
-result only when its revision changes. All surfaces can read the same
+The shell checks provider revisions on each loop turn and decodes a
+result only when its revision changes. Several updates received in one
+turn are combined into the latest snapshot. Clocks and system metrics
+are still sampled once per second. All surfaces can read the same
 result. A value element accepts only a top-level scalar field (or JSON
 boolean); missing, structured or oversized values display --. Data
 is escaped before being displayed as text, never interpreted as markup.
@@ -331,7 +333,7 @@ Each object replaces the whole previous snapshot. It does not merge
 fields. Output is data only, not executable markup. Incomplete lines
 are buffered until a newline arrives, and complete lines are published
 while the child is still alive. Duplicate data does not change its
-revision. The shell still samples the latest snapshot once per second.
+revision. The shell reads the latest snapshot after the loop receives data.
 
 Select the persistent mode in the trusted provider configuration:
 
@@ -412,8 +414,7 @@ Clicking the increment button sends this JSON line to control.pl:
     {"action":"increment"}
 
 The provider changes its state and prints its new full JSON object
-to stdout as usual. The shell displays the latest data on its next
-one-second refresh. The example also runs the previous clock-like
+to stdout as usual. The shell displays the latest data on its next loop turn. The example also runs the previous clock-like
 counter and scheduled weather provider.
 
 Only explicitly configured actions can be sent. Theme markup cannot
