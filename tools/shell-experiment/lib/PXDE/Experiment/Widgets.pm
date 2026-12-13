@@ -9,7 +9,7 @@ sub ids ($class, $rml) {
     $rml =~ s{<style\b[^>]*>.*?</style\s*>}{}gis;
     my %seen;
     my @ids;
-    while ($rml =~ /\s+id\s*=\s*(["'])(clock|pxde-(?:clock|date)(?:-[A-Za-z0-9_-]+)?)\1/g) {
+    while ($rml =~ /\s+id\s*=\s*(["'])(clock|pxde-(?:clock|date|cpu|memory)(?:-[A-Za-z0-9_-]+)?)\1/g) {
         die "Duplicate widget ID: $2\n" if $seen{$2}++;
         push @ids, $2;
     }
@@ -21,6 +21,14 @@ sub bind ($class, $doc, $ids) {
     for my $id (@$ids) {
         my $element = $doc->get_element_by_id($id)
             or die "Cannot find widget $id\n";
+        if ($id =~ /\Apxde-(cpu|memory)(?:-|\z)/) {
+            my $kind = $1;
+            my $precision = $element->get_attribute('data-precision') // 0;
+            die "Invalid data-precision on $id (use 0, 1 or 2)\n"
+                unless $precision =~ /\A[012]\z/;
+            push @widgets, { element => $element, kind => $kind, precision => $precision };
+            next;
+        }
         my $date = $id =~ /\Apxde-date(?:-|\z)/;
         my $format = $element->get_attribute('data-format');
         $format //= $date ? '%Y-%m-%d' : '%H:%M:%S';
@@ -35,10 +43,16 @@ sub bind ($class, $doc, $ids) {
 
 # A single time snapshot can serve all widgets in all windows.
 # Escape text before passing it into RmlUi's markup API.
-sub update ($class, $widgets, $snapshot) {
+sub update ($class, $widgets, $snapshot, $system = {}) {
     my $changed = 0;
     for my $widget (@$widgets) {
-        my $value = strftime($widget->{format}, @$snapshot);
+        my $value;
+        if (my $kind = $widget->{kind}) {
+            $value = defined $system->{$kind}
+                ? sprintf('%.*f%%', $widget->{precision}, $system->{$kind}) : '--';
+        } else {
+            $value = strftime($widget->{format}, @$snapshot);
+        }
         next if defined $widget->{last} && $widget->{last} eq $value;
         my $text = $value;
         $text =~ s/&/&amp;/g;
