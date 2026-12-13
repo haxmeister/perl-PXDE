@@ -307,7 +307,7 @@ A failed provider run leaves the previous data in place. The provider
 configuration is read at startup, not reloaded with the theme.
 
 This ID/data-source convention is a temporary adapter, not a permanent
-widget API. Actions, richer bindings, demand-based
+widget API. Richer bindings, demand-based
 start/stop, stale-data indicators and subprocess containment are not
 implemented in this experiment.
 
@@ -374,4 +374,57 @@ The example runs both the counter and scheduled mock weather provider.
 The count rises while the child PID stays the same. Quit the shell to
 stop its direct children. To test restart, terminate the displayed
 counter PID from another terminal and watch the count start over with
-a different PID. Providers currently have no input/action channel.
+a different PID. Providers can optionally accept the named actions described below.
+
+
+### Interactive providers
+
+A persistent provider may also read JSON lines from stdin. This can
+be an ordinary blocking read; only the child waits, not the desktop.
+
+Add an actions array to the trusted provider configuration to enable
+stdin and name the allowed actions. For example:
+
+    {
+        "name": "control",
+        "mode": "persistent",
+        "command": ["perl", "tools/shell-experiment/providers/control.pl"],
+        "actions": ["increment", "decrement", "reset"]
+    }
+
+Add a button with the ID pxde-action-PROVIDER-ACTION for each desired
+action. For now each action has one such ID per document.
+
+    <div>Count: <span id="pxde-value-control"
+         data-source="control.count"></span></div>
+    <button id="pxde-action-control-increment">+</button>
+    <button id="pxde-action-control-decrement">-</button>
+    <button id="pxde-action-control-reset">Reset</button>
+
+Start from the repository root:
+
+    prove -v tools/shell-experiment/providers.t
+    perl tools/shell-experiment/shell.pl --theme "$HOME/pxde-live-theme" \
+        --providers tools/shell-experiment/providers/interactive.json
+
+Clicking the increment button sends this JSON line to control.pl:
+
+    {"action":"increment"}
+
+The provider changes its state and prints its new full JSON object
+to stdout as usual. The shell displays the latest data on its next
+one-second refresh. The example also runs the previous clock-like
+counter and scheduled weather provider.
+
+Only explicitly configured actions can be sent. Theme markup cannot
+supply an executable, new action name or arguments. An action is not
+replayed when a provider restarts. The shell queues at most 64 clicks
+per pump, and the manager accepts at most 20 actions per provider per
+one-second counting window, with at most 4096 pending userspace input
+bytes. The kernel pipe can hold additional bytes. An accepted write
+is not proof that the provider performed the action. Rejected actions
+are dropped; there is no reply/acknowledgment protocol yet.
+
+The ID convention is experimental. This is not a security sandbox;
+review the trusted commands and the effects of each allowed action.
+Do not put dangerous actions in a theme-accessible allowlist.
