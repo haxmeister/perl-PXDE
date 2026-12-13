@@ -1,0 +1,34 @@
+[
+    {
+        "name": "control",
+        "mode": "persistent",
+        "command": [
+            "perl",
+            "tools/shell-experiment/providers/control.pl"
+        ],
+        "actions": [
+            "increment",
+            "decrement",
+            "reset"
+        ],
+        "restart_delay": 5
+    },
+    {
+        "name": "counter",
+        "mode": "persistent",
+        "command": [
+            "perl",
+            "tools/shell-experiment/providers/counter.pl"
+        ],
+        "restart_delay": 5
+    },
+    {
+        "name": "weather",
+        "command": [
+            "perl",
+            "tools/shell-experiment/providers/slow-weather.pl"
+        ],
+        "interval": 15,
+        "timeout": 8
+    }
+]
