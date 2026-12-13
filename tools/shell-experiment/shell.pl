@@ -95,7 +95,7 @@ require RmlUi;
 RmlUi->VERSION('0.06');
 my $loop = Linux::Event::Loop->new;
 my ($quit, $signal, $watch, $dx, $dock, $owned, $start);
-my (@live, @pending);
+my (@live, @pending, @pending_actions);
 my $system_provider = PXDE::Experiment::System->new;
 my $system_snapshot = {};
 my $provider_manager = PXDE::Experiment::Providers->new(loop => $loop);
@@ -107,7 +107,7 @@ if (defined $provider_config) {
     die "Expected a provider configuration array\n" unless ref($config) eq 'ARRAY';
     for my $entry (@$config) {
         die "Invalid provider entry\n" unless ref($entry) eq 'HASH';
-        die "Unknown provider option\n" if grep { !/\A(?:name|command|interval|timeout|mode|restart_delay)\z/ } keys %$entry;
+        die "Unknown provider option\n" if grep { !/\A(?:name|command|interval|timeout|mode|restart_delay|actions)\z/ } keys %$entry;
         $provider_manager->add(%$entry);
         $provider_revision{$entry->{name}} = 0;
     }
@@ -145,6 +145,18 @@ sub bind_doc ($doc, $targets, $bound) {
         if (my $button = $doc->get_element_by_id("toggle-$name")) {
             $button->add_event_listener(click => sub { push @pending, $name });
             $bound->{$name} = 1;
+        }
+    }
+    # Bind only action IDs authorized by the separate provider configuration.
+    for my $target (@{$provider_manager->action_targets}) {
+        my ($provider, $action) = @$target;
+        my $id = "pxde-action-$provider-$action";
+        next if $bound->{":$id"};
+        if (my $button = $doc->get_element_by_id($id)) {
+            $button->add_event_listener(click => sub {
+                push @pending_actions, [$provider, $action] if @pending_actions < 64;
+            });
+            $bound->{":$id"} = 1;
         }
     }
     if (!$bound->{':quit'} && (my $button = $doc->get_element_by_id('quit-shell'))) {
@@ -451,6 +463,12 @@ my $ok = eval {
             undef $reload_at;
             if ($layout_pending) { $layout_pending = 0; reload_layout() }
             if ($documents_pending) { $documents_pending = 0; reload_documents() }
+        }
+        # Dispatch outside RmlUi's native event callbacks. Do not save
+        # rejected actions for a later provider process.
+        for my $action (splice @pending_actions) {
+            warn "Provider action unavailable: $action->[0].$action->[1]\n"
+                unless $provider_manager->send_action(@$action);
         }
         $provider_manager->tick;
         my $second = time;
