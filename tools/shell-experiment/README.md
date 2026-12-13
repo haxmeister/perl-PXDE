@@ -77,10 +77,19 @@ missing, incomplete, or fails to load, the old documents are kept.
 RmlUi can recover from some markup and style errors, so not every
 invalid edit can be detected. Check the terminal for messages.
 
-Changing shell.json still requires a restart. Live changes to window
-size, position, and surface count are not supported yet. Image and SVG
-asset changes are not watched in this step. Use --no-watch to turn off
-live reload, for example in a controlled performance test.
+You can also edit shell.json while the shell is running. In preview
+mode, change width, height, x or y to resize or move a window. In real
+desktop mode, change a dock's height, edge or reserve setting. The dock
+still spans the screen edge, and the desktop still fills the screen.
+Popup windows can also be resized and moved. XFWM4 may adjust or reject
+window geometry requests. Invalid layout changes are rejected before
+applying them; if a native request throws an error, the shell attempts
+to restore the old geometry.
+
+Adding, removing or renaming a surface, changing its type or document,
+and changing its initial visibility still require a restart. Image and
+SVG asset changes are not watched yet. Use --no-watch to turn off live
+reload, for example in a controlled performance test.
 
 ## Measure it
 
