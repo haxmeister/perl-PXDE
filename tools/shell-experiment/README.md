@@ -1,0 +1,68 @@
+# PXDE unified shell experiment
+
+This is a source-tree test, not a new PXDE release. It leaves the normal
+session and CPAN files alone. It opens a desktop, panel, and test launcher
+in one Perl process, using one Linux::Event loop and one RmlUi runtime.
+Each surface still has its own native window and renderer.
+
+## Try it
+
+From the perl-PXDE checkout:
+
+    perl tools/shell-experiment/shell.pl --check
+    perl tools/shell-experiment/shell.pl
+
+Preview mode uses normal windows, so it can run in XFCE. It needs
+Linux::Event 0.122 and RmlUi 0.06 or newer. Press Quit or Ctrl+C to stop.
+Click Applications to show or hide the test launcher. Closing a window
+with the window manager ends the test. The test prints frame counts on exit.
+
+For real desktop and dock window types, use a private Xephyr display
+with XFWM4 and no other desktop or panel. This mode also needs
+PXDE::Desktop::X11 from the shared-themes branch and PXDE::Panel::X11
+from the panel-launcher branch on your Perl library path.
+
+    perl tools/shell-experiment/shell.pl --desktop
+
+Do not use desktop mode on your normal XFCE display. Screen size changes
+and multiple monitors are not supported in this first test.
+
+## Make it yours
+
+Copy the theme outside the checkout:
+
+    cp -r tools/shell-experiment/themes/default /tmp/pxde-my-theme
+    perl tools/shell-experiment/shell.pl --theme /tmp/pxde-my-theme --check
+    perl tools/shell-experiment/shell.pl --theme /tmp/pxde-my-theme
+
+Change common.rcss for colors, fonts and button sizes. Change the RML
+files to move or remove controls. Change shell.json to add or remove
+surfaces, change size or position, or move the dock from bottom to top.
+In desktop mode the desktop fills the root screen and a dock spans its
+edge; the preview uses the given pixel sizes and positions. Use 0 or 1
+for visible and reserve. Reserve space applies only to a real dock.
+A surface name must be unique; a document is a local .rml filename.
+
+The optional element ID clock shows the time. A button with the ID
+toggle-NAME shows or hides the surface with that name. A button with the
+ID quit-shell stops the test. The theme cannot run Perl through these
+bindings. Restart the test after edits; live reload is future work.
+
+## Measure it
+
+For a 30-second run:
+
+    perl tools/shell-experiment/shell.pl --seconds 30
+
+In another terminal use ps to find the shell.pl PID. Read Pss and
+Private_Dirty in /proc/PID/smaps_rollup, and use pidstat if available
+to measure CPU usage. Use the printed frame counts to check that the
+hidden launcher does not render. Compare equivalent visible surfaces,
+same resolution, graphics driver, theme, and duration.
+
+This first test uses a bounded SDL event pump and draws visible surfaces
+on input or clock changes. Input may mark all visible surfaces for redraw.
+It does not yet schedule RCSS animations or support live theme reload.
+The launcher is a placeholder; task lists, app launching, and session
+actions are not connected yet. This is a test of the layout and runtime,
+not a fair performance comparison with a fully working PXDE session.
